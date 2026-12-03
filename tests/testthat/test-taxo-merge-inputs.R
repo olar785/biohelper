@@ -40,7 +40,7 @@ test_that("mixed row-named matrices and tables match explicit IDs in either norm
 })
 
 test_that("explicit ID aliases take precedence without using taxonomy labels as IDs", {
-  for (alias in c("ASV", "otu", "MOTU", "ZOTU", "feature.id", "id", "qseqid")) {
+  for (alias in c("ASV", "otu", "MOTU", "ZOTU", "feature.id", "qseqid")) {
     input <- data.frame(LevelOne = c("Bacteria", "Bacteria"),
       identifier = c("asv_a", "asv_b"), LevelTwo = c("A", "B"), row.names = c("other_a", "other_b"))
     names(input)[[2]] <- alias
@@ -99,7 +99,91 @@ test_that("invalid identifiers fail before any input is looked up or searched", 
   mismatched <- data.frame(asv = "a", feature_id = "b", Kingdom = "Bacteria")
   expect_error(biohelper:::.biohelper_merge_input_ids(mismatched, "test"), "identifier columns disagree")
   legacy <- data.frame(custom_label = "asv_a", Kingdom = "Bacteria")
-  expect_error(biohelper:::.biohelper_merge_input_ids(legacy, "test"), "Rename a custom ID column")
+  expect_equal(biohelper:::.biohelper_merge_input_ids(legacy, "test")$feature_id, "asv_a")
+})
+
+test_that("legacy custom and CSV first-column IDs are retained without renaming", {
+  ids <- c("asv_a", "asv_b")
+  for (header in c("custom_label", "X", "", "id", "V1")) {
+    input <- data.frame(identifier = ids, Kingdom = "Bacteria", check.names = FALSE)
+    names(input)[[1L]] <- header
+    result <- biohelper:::.biohelper_merge_input_ids(input, "test")
+    expect_equal(result$feature_id, ids)
+    expect_named(result, c("feature_id", "kingdom"))
+  }
+  mat <- matrix(c(ids, "Bacteria", "Bacteria"), ncol = 2)
+  expect_equal(biohelper:::.biohelper_merge_input_ids(mat, "test")$feature_id, ids)
+  input <- data.frame(legacy_ids = ids, Kingdom = "Bacteria", row.names = ids)
+  result <- biohelper:::.biohelper_merge_input_ids(input, "test")
+  expect_equal(result$feature_id, ids)
+  expect_named(result, c("feature_id", "kingdom"))
+})
+
+test_that("generic id metadata neither replaces ASV row names nor conflicts with ASV columns", {
+  ids <- c("asv_a", "asv_b")
+  metadata <- c(9606L, 12997L)
+  cases <- list(
+    data.frame(Kingdom = "Bacteria", id = metadata, row.names = ids),
+    data.frame(id = metadata, Kingdom = "Bacteria", row.names = ids),
+    data.frame(asv = ids, Kingdom = "Bacteria", id = metadata),
+    data.frame(id = metadata, Kingdom = "Bacteria", asv = ids)
+  )
+  for (input in cases) {
+    original <- input
+    result <- biohelper:::.biohelper_merge_input_ids(input, "test")
+    expect_equal(result$feature_id, ids)
+    expect_identical(result$id, metadata)
+    expect_identical(input, original)
+  }
+})
+
+test_that("explicit ID choices resolve disagreement without automatic guessing", {
+  input <- data.frame(custom_ids = c("column_a", "column_b"), Kingdom = "Bacteria",
+    row.names = c("row_a", "row_b"))
+  expect_error(biohelper:::.biohelper_merge_input_ids(input, "test"), "Choose id_cols")
+  expect_equal(biohelper:::.biohelper_merge_input_ids(input, "test", 1L)$feature_id, input$custom_ids)
+  expect_equal(biohelper:::.biohelper_merge_input_ids(input, "test", "custom_ids")$feature_id, input$custom_ids)
+  rows <- biohelper:::.biohelper_merge_input_ids(input, "test", NA)
+  expect_equal(rows$feature_id, rownames(input))
+  expect_equal(rows$custom_ids, input$custom_ids)
+  generic <- data.frame(Kingdom = "Bacteria", id = c("a", "b"))
+  expect_equal(biohelper:::.biohelper_merge_input_ids(generic, "test", "id")$feature_id, c("a", "b"))
+  conflicting <- data.frame(asv = "a", feature_id = "b", Kingdom = "Bacteria")
+  expect_equal(biohelper:::.biohelper_merge_input_ids(conflicting, "test", "asv")$feature_id, "a")
+  expect_equal(biohelper:::.biohelper_merge_input_ids(conflicting, "test", "feature_id")$feature_id, "b")
+  expect_error(biohelper:::.biohelper_merge_input_ids(generic, "test", NA), "no explicit row names")
+  for (choice in list(0, 99, 1.5, Inf, TRUE, "absent", c(1, 2))) {
+    expect_error(biohelper:::.biohelper_merge_input_ids(input, "test", choice), "id_cols")
+  }
+})
+
+test_that("public ID overrides work by table name or position before either normalisation mode", {
+  database <- ncbi_prunella_database()
+  legacy <- data.frame(custom = c("bird", "plant"), Kingdom = c("Metazoa", "Viridiplantae"),
+    Genus = "Prunella", row.names = c("technical_1", "technical_2"))
+  rows <- legacy[, c("Kingdom", "Genus")]
+  rownames(rows) <- c("bird", "plant")
+  named <- data.frame(asv = c("bird", "plant"), Kingdom = rows$Kingdom, Genus = "Prunella", id = c(1L, 2L))
+  for (policy in c("first", "blast_check")) {
+    args <- list(df_list = list(legacy = legacy, silva = rows, blast = named), sqlFile = database,
+      addExtra = FALSE, ambiguity = policy, blast_options = list(verbose = FALSE))
+    args$id_cols <- list(legacy = "custom", silva = NA)
+    by_name <- do.call(taxo_merge, args)
+    args$id_cols <- list(1L, NA, NULL)
+    by_position <- do.call(taxo_merge, args)
+    expect_identical(by_name, by_position)
+    expect_equal(by_name$feature_id, c("bird", "plant"))
+    expect_equal(by_name$family, c("Prunellidae", "Lamiaceae"))
+  }
+  expect_error(taxo_merge(list(rows), "unused", id_cols = "asv"), "must be NULL or a list")
+  expect_error(taxo_merge(list(rows, rows), "unused", id_cols = list(NA)), "one entry per input")
+  expect_error(taxo_merge(list(silva = rows), "unused", id_cols = list(other = NA)), "uniquely match")
+  expect_error(taxo_merge(list(silva = rows), "unused", id_cols = setNames(list(NA, NA), c("silva", "silva"))), "uniquely match")
+  choices <- biohelper:::.biohelper_merge_id_choices(list(rows, silva = rows, rows), list(silva = NA))
+  expect_null(choices[[1L]])
+  expect_true(is.na(choices[[2L]]))
+  expect_null(choices[[3L]])
+  expect_error(biohelper:::.biohelper_merge_id_choices(list(silva = rows, silva = rows), list(silva = NA)), "uniquely match")
 })
 
 test_that("identical duplicate ID rows collapse and redundant equal ID columns are safe", {

@@ -2,11 +2,12 @@
 
 ## Taxonomy normalisation
 
-- `taxo_merge()` accepts ASV IDs in explicit row names or recognised ID columns
-  in any position. It no longer mistakes the first taxonomy column for IDs.
-  All input IDs are checked before name lookup or BLAST; conflicting duplicate
-  IDs produce a clear error naming the input. Legacy custom ID columns should
-  be named `feature_id` explicitly.
+- `taxo_merge()` accepts ASV IDs in explicit row names or recognised feature-ID
+  columns in any position, while preserving the legacy first-column convention
+  for custom/CSV headers. Generic `id` columns are not automatically selected
+  or compared against ASV IDs. Optional `id_cols` choices resolve unclear cases
+  by input name or position. All input IDs are checked before lookup or BLAST;
+  conflicting duplicates produce a clear error naming the input.
 - Initial multi-ID name lookup warnings are handled internally. Ambiguity
   warnings describe conflicts remaining after lineage matching and optional
   BLAST, including unassigned cases with no distinguishing broader name.

@@ -16,18 +16,23 @@ taxo_merge(
   sequences = NULL,
   db = NULL,
   blastapp_path = unname(Sys.which("blastn")),
-  blast_options = list()
+  blast_options = list(),
+  id_cols = NULL
 )
 }
 \arguments{
 \item{df_list}{List of dataframes or matrices with taxonomic assignments.
 Feature IDs may be in explicit row names (including a SILVA taxonomy table),
 or a case-insensitive column named \code{feature_id}, \code{feature.id}, \code{asv}, \code{asvs},
-\code{otu}, \code{otus}, \code{motu}, \code{motus}, \code{zotu}, \code{zotus}, \code{id} or \code{qseqid}, anywhere in
+\code{otu}, \code{otus}, \code{motu}, \code{motus}, \code{zotu}, \code{zotus} or \code{qseqid}, anywhere in
 the table. An ID column takes precedence over row names. Identical duplicate
 rows are collapsed; conflicting duplicate IDs or disagreeing ID columns
 raise an error before lookup or BLAST. Default sequential row numbers are
-not inferred to be ASV IDs. Rename other ID columns to \code{feature_id} explicitly.}
+not inferred to be ASV IDs. Without a recognised ID column or explicit row
+names, the first column is used as in older versions, including custom and
+CSV-generated headers. A first column labelled as taxonomy requires an
+explicit choice if there are no IDs. Generic \code{id} columns are not detected
+as feature IDs; they can still be the legacy first-column source.}
 
 \item{sqlFile}{Path to NCBI taxonomic reference database}
 
@@ -72,6 +77,15 @@ BLAST runs. \code{nthreads = 1}
 remains the default; supply a higher thread count to use more local CPUs.
 See \code{\link[=taxo_normalisation]{taxo_normalisation()}}
 for all options and screening defaults. Search failures stop the call.}
+
+\item{id_cols}{Optional list of ID-source overrides, matched by \code{df_list}
+names (a named subset is allowed), or by position with one entry per input.
+Each entry is a column name (case-insensitive), a positive column number,
+\code{NA} to use explicit row names, or \code{NULL} for automatic detection.
+Named feature-ID fields take precedence automatically, followed by row
+names, then the legacy first column. If row names and a custom first column
+are both plausible but disagree, choose explicitly instead of guessing.
+For example, \code{id_cols = list(silva = NA, legacy = 1L)}.}
 }
 \value{
 A data.frame with \code{feature_id} and requested lowercase taxonomy
@@ -94,8 +108,8 @@ By using the 'priority_df' option, it is also possible to use the taxonomy of a 
 highest taxonomic rank to one \code{domain} column in the returned table.
 
 Importantly, this function requires the download of NCBI taxonomic database (~65 GB).
-Feature IDs can be supplied in explicit row names or a named ID column;
-taxonomy columns are never repurposed as identifiers.
+Feature IDs can be supplied in named ID columns, explicit row names, or
+the legacy first column. Use \code{id_cols} when the source is unclear.
 
 This takes few minutes to install using the following command:
 prepareDatabase('accessionTaxa.sql') # From the taxonomizr R package.
@@ -132,5 +146,12 @@ consensus_taxo <- taxo_merge(
 reports <- attr(consensus_taxo, "normalisation")
 reports$pr2$blast$diagnostics
 reports$pr2$ambiguity
+
+# Optional explicit choices for unusual tables; other inputs stay automatic.
+consensus_taxo <- taxo_merge(
+  df_list = list(silva = taxa_silva, legacy = custom_first_column_table),
+  sqlFile = "/databases/accessionTaxa.sql",
+  id_cols = list(silva = NA, legacy = 1L)
+)
 }
 }

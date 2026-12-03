@@ -27,11 +27,22 @@ labels match. Cached hits are reused, and all remaining sequences run in one
 local BLAST batch. Results are applied to each input before merging.
 Inputs can use ASV IDs in row names (such as a SILVA taxonomy matrix/dataframe)
 or an explicit column such as `asv`, `feature_id` or `otu`. An ID column can be
-anywhere in the table and takes precedence over row names. Taxonomy columns,
-including the first one, remain taxonomy. Use `feature_id` for custom ID column
-names. Default sequential row numbers are not treated as ASV IDs. Conflicting
+anywhere in the table and takes precedence over row names. If neither a named
+feature-ID field nor explicit row names are available, the legacy first-column
+convention is retained, including custom headers such as `X`. Generic `id`
+columns are not automatically treated as ASV identifiers. Default sequential
+row numbers are not treated as ASV IDs. Conflicting
 duplicate identifiers are rejected before lookup or BLAST; identical duplicate
 rows are collapsed.
+When row names and a custom first column are both plausible ID sources but
+disagree, select explicitly. This also lets you choose a generic `id` column
+when it really contains ASV IDs:
+
+```r
+# Optional overrides; inputs omitted from this list use automatic detection.
+id_choices <- list(silva = NA, legacy = 1L, custom = "my_feature_ids")
+# Supply id_cols = id_choices in taxo_merge(). NA selects row names.
+```
 To use local sequences to distinguish
 ambiguous NCBI name matches, with an LCA fallback:
 
