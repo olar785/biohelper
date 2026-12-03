@@ -20,7 +20,14 @@ taxo_merge(
 )
 }
 \arguments{
-\item{df_list}{List of dataframes with taxonomic assignment}
+\item{df_list}{List of dataframes or matrices with taxonomic assignments.
+Feature IDs may be in explicit row names (including a SILVA taxonomy table),
+or a case-insensitive column named \code{feature_id}, \code{feature.id}, \code{asv}, \code{asvs},
+\code{otu}, \code{otus}, \code{motu}, \code{motus}, \code{zotu}, \code{zotus}, \code{id} or \code{qseqid}, anywhere in
+the table. An ID column takes precedence over row names. Identical duplicate
+rows are collapsed; conflicting duplicate IDs or disagreeing ID columns
+raise an error before lookup or BLAST. Default sequential row numbers are
+not inferred to be ASV IDs. Rename other ID columns to \code{feature_id} explicitly.}
 
 \item{sqlFile}{Path to NCBI taxonomic reference database}
 
@@ -87,7 +94,8 @@ By using the 'priority_df' option, it is also possible to use the taxonomy of a 
 highest taxonomic rank to one \code{domain} column in the returned table.
 
 Importantly, this function requires the download of NCBI taxonomic database (~65 GB).
-Additionally, the first column of the dataframe needs to be the feature id (e.g. ASV, OTU, MOTU, ZOTU identifier, etc.).
+Feature IDs can be supplied in explicit row names or a named ID column;
+taxonomy columns are never repurposed as identifiers.
 
 This takes few minutes to install using the following command:
 prepareDatabase('accessionTaxa.sql') # From the taxonomizr R package.

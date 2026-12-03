@@ -25,6 +25,13 @@ ASVs selected for checking, and reads the FASTA once. Identical DNA is searched
 once across all tables; different DNA keeps its own evidence even when taxonomy
 labels match. Cached hits are reused, and all remaining sequences run in one
 local BLAST batch. Results are applied to each input before merging.
+Inputs can use ASV IDs in row names (such as a SILVA taxonomy matrix/dataframe)
+or an explicit column such as `asv`, `feature_id` or `otu`. An ID column can be
+anywhere in the table and takes precedence over row names. Taxonomy columns,
+including the first one, remain taxonomy. Use `feature_id` for custom ID column
+names. Default sequential row numbers are not treated as ASV IDs. Conflicting
+duplicate identifiers are rejected before lookup or BLAST; identical duplicate
+rows are collapsed.
 To use local sequences to distinguish
 ambiguous NCBI name matches, with an LCA fallback:
 

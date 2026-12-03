@@ -11,13 +11,21 @@
 #' highest taxonomic rank to one `domain` column in the returned table.
 #'
 #' Importantly, this function requires the download of NCBI taxonomic database (~65 GB).
-#' Additionally, the first column of the dataframe needs to be the feature id (e.g. ASV, OTU, MOTU, ZOTU identifier, etc.).
+#' Feature IDs can be supplied in explicit row names or a named ID column;
+#' taxonomy columns are never repurposed as identifiers.
 #'
 #' This takes few minutes to install using the following command:
 #' prepareDatabase('accessionTaxa.sql') # From the taxonomizr R package.
 #'
 #' @param
-#' df_list        List of dataframes with taxonomic assignment
+#' df_list        List of dataframes or matrices with taxonomic assignments.
+#' Feature IDs may be in explicit row names (including a SILVA taxonomy table),
+#' or a case-insensitive column named `feature_id`, `feature.id`, `asv`, `asvs`,
+#' `otu`, `otus`, `motu`, `motus`, `zotu`, `zotus`, `id` or `qseqid`, anywhere in
+#' the table. An ID column takes precedence over row names. Identical duplicate
+#' rows are collapsed; conflicting duplicate IDs or disagreeing ID columns
+#' raise an error before lookup or BLAST. Default sequential row numbers are
+#' not inferred to be ASV IDs. Rename other ID columns to `feature_id` explicitly.
 #' @param
 #' sqlFile        Path to NCBI taxonomic reference database
 #' @param
@@ -127,6 +135,12 @@ taxo_merge = function(
     stop("`ranks` must include at least one recognised taxonomy rank.", call. = FALSE)
   }
   normalisation_ranks <- .biohelper_taxonomy_normalisation_ranks(ranks)
+  for (i in seq_along(df_list)) {
+    label <- if (!is.null(names(df_list)) && !is.na(names(df_list)[[i]]) && nzchar(names(df_list)[[i]])) {
+      paste0("#", i, " (", names(df_list)[[i]], ")")
+    } else paste0("#", i)
+    df_list[[i]] <- .biohelper_merge_input_ids(df_list[[i]], label)
+  }
   reports <- vector("list", length(df_list))
   names(reports) <- names(df_list)
   plans <- vector("list", length(df_list))
@@ -138,8 +152,6 @@ taxo_merge = function(
       .biohelper_blast_message(blast_options, "Planning taxonomy for table ", i, "/", length(df_list),
         if (!is.null(names(df_list))) paste0(" (", names(df_list)[[i]], ")") else "", ".")
     } else cat("\nNormalizing taxonomy of object #",i,"\n")
-    colnames(df_list[[i]]) = colnames(df_list[[i]]) %>% tolower()
-    colnames(df_list[[i]])[1] = "feature_id"
     if (use_blast) {
       plans[[i]] <- .biohelper_prepare_normalisation(
         df_list[[i]], sqlFile, spnc, normalisation_ranks, cache, blast_options
