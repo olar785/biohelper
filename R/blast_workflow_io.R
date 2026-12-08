@@ -236,7 +236,7 @@
   out
 }
 
-.biohelper_adopt_legacy_final <- function(source, output, ids, configuration, checkpoint_dir, overwrite) {
+.biohelper_adopt_legacy_final <- function(source, output, ids, configuration, checkpoint_dir, overwrite, transform = identity) {
   original_fingerprint <- .biohelper_file_fingerprint(source)
   legacy <- tryCatch(withCallingHandlers(as.data.frame(data.table::fread(source,
     colClasses = "character", na.strings = c("NA", ""), check.names = FALSE, showProgress = FALSE)),
@@ -246,18 +246,29 @@
   out <- tryCatch(.biohelper_format_blastn_taxo_assignment_output(legacy), error = function(e) NULL)
   if (is.null(out) || anyNA(out$asv) || anyDuplicated(out$asv) || any(!out$asv %in% ids)) return(NULL)
   out <- .biohelper_pad_assignments(out, ids)
+  base_output <- file.path(dirname(checkpoint_dir), "legacy_final_base.csv")
+  if (!identical(normalizePath(source, mustWork = FALSE), normalizePath(base_output, mustWork = FALSE))) {
+    dir.create(dirname(base_output), recursive = TRUE, showWarnings = FALSE)
+    base_temporary <- tempfile(".legacy_base_", tmpdir = dirname(base_output))
+    on.exit(unlink(base_temporary), add = TRUE)
+    readr::write_csv(out, base_temporary, na = "NA")
+    .biohelper_atomic_publish(base_temporary, base_output, overwrite = TRUE)
+  }
+  out <- transform(out)
   warning("Adopting a structurally valid final table without stage metadata. Original parameters, reference versions and unavailable hit statistics/provenance cannot be verified; missing statistics remain NA. Source file is preserved.", call. = FALSE)
   temporary <- tempfile(".legacy_final_", tmpdir = dirname(output))
-  on.exit(unlink(temporary))
+  on.exit(unlink(temporary), add = TRUE)
   readr::write_csv(out, temporary, na = "NA")
   .biohelper_atomic_publish(temporary, output, overwrite)
   metadata <- list(schema = 1L, stage = "consensus", status = "complete", adopted_final = TRUE,
     provenance_verified = FALSE, key = .biohelper_object_hash(configuration), signature = configuration,
-    source = original_fingerprint, output = .biohelper_file_fingerprint(output))
+    source = original_fingerprint, base_output = .biohelper_file_fingerprint(base_output),
+    output = .biohelper_file_fingerprint(output))
   .biohelper_atomic_rds(metadata, file.path(checkpoint_dir, "consensus.rds"))
   .biohelper_atomic_rds(list(complete = TRUE, adopted_final = TRUE, input_provenance_verified = FALSE,
     versions = configuration$versions, reference_database = configuration$database,
     taxonomy_database = configuration$taxonomy, parameters = configuration$parameters,
+    output_options = configuration$output_options,
     query_count = length(ids), stages = list(consensus = metadata),
     limitation = "Legacy parameters, software/reference versions and missing alignment statistics cannot be verified."),
     file.path(dirname(output), "blastn_taxo_assignment_provenance.rds"))

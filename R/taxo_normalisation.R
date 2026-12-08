@@ -15,9 +15,14 @@
 #' @param sqlFile Path to the local NCBI taxonomy SQLite database, containing
 #' names and nodes (for example `accessionTaxa.sql`). This is used for name lookup,
 #' ancestry and output ranks. It is separate from the BLAST sequence database `db`.
-#' @param addExtra Logical, default TRUE. Apply the existing extra kingdom-group
-#' assignments, including Protozoa and Archaeplastida (excluding Viridiplantae),
-#' where applicable. Set FALSE to retain the NCBI kingdom assignments directly.
+#' @param addExtra Logical, default TRUE. When `ranks` includes kingdom, call
+#' [extra_taxo_assignment()] to fill missing kingdom values with the custom
+#' labels `Protozoa`, `Archaeplastida (excl. Viridiplantae)` or `Fungi` where
+#' its rules match. Existing kingdom assignments are preserved. `Protozoa` is
+#' a broad grouping that includes Haptista and Cryptista.
+#' See [extra_taxo_assignment()] for the starting
+#' groups, descendant matching and coverage limitations. Set FALSE to retain
+#' the NCBI kingdom assignments directly.
 #' @param spnc Logical, default FALSE. If TRUE, join the final two taxonomic
 #' columns as genus and species epithet. This is an explicit formatting request,
 #' independent of column labels; it requires at least two taxonomic columns.

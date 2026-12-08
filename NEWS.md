@@ -2,6 +2,14 @@
 
 ## Taxonomy normalisation
 
+- `addExtra = TRUE` now restricts the custom Archaeplastida grouping to
+  red algae, glaucophytes, rhodelphids and Picozoa. Haptista, Cryptista and
+  Chrysophyceae belong to the existing broad `Protozoa` category instead.
+  Added coverage includes Metamonada, CRuMs, malawimonads, Nebulidia and Meteora.
+  Descendant matching now uses all available standard ranks from phylum through
+  species, including family and genus, so sparsely classified records can match.
+  Existing kingdoms, feature IDs, row order and other columns are preserved.
+  Help documents the custom labels, exact starting groups and database dependence.
 - `taxo_merge()` accepts ASV IDs in explicit row names or recognised feature-ID
   columns in any position, while preserving the legacy first-column convention
   for custom/CSV headers. Generic `id` columns are not automatically selected
@@ -51,6 +59,12 @@
 
 ## BLAST/LCA assignment
 
+- `blastn_taxo_assignment()` adds `addExtra = TRUE`, applying the shared extra
+  kingdom groups after consensus. FALSE retains the direct BLAST/LCA kingdoms.
+  Returned results and the final CSV use the same setting. Both taxonomy
+  database schemas are supported with read-only lookups. Changing the option
+  refreshes only the final table, including final-only legacy results, while
+  completed BLAST searches and LCA tables are reused.
 - `blastn_taxo_assignment()` adds `resume = TRUE` and `overwrite = FALSE`, with
   independent validated checkpoints for both searches, both LCA tables and
   consensus. Completed searches survive downstream failures and threshold changes.

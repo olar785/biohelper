@@ -50,6 +50,13 @@
 #' under `.biohelper/archive`, with checkpoint provenance when available.
 #' TRUE allows them to be replaced after a valid replacement has completed.
 #' This does not force rerunning a valid checkpoint when resume=TRUE.
+#' @param addExtra Logical, default TRUE. After combining the BLAST/LCA
+#' assignments, fill missing kingdoms using the same starting groups as
+#' [extra_taxo_assignment()]. Possible added labels are `Protozoa`,
+#' `Archaeplastida (excl. Viridiplantae)` and `Fungi`. Existing kingdoms,
+#' other taxonomy ranks and alignment statistics are preserved. Matching uses
+#' the retained consensus names and `taxonomy_db`, supporting both database
+#' schemas below. FALSE retains the direct BLAST/LCA kingdom assignments.
 #' @param taxonomy_db Optional local NCBI taxonomy SQLite file. Supports both
 #' taxizedb names/nodes schemas and taxonomizr `accessionTaxa.sql` schemas.
 #' Default NULL uses biohelper's managed cache if present, otherwise taxizedb's
@@ -72,6 +79,11 @@
 #' Rerun the same call after interruption. Changing LCA parameters invalidates
 #' processed tables and consensus, not BLAST. Changing one method's search
 #' options invalidates that search and its downstream results independently.
+#' Changing `addExtra` recalculates only the final table, reusing completed
+#' searches and LCA assignments. The added groups appear in the returned table
+#' and final CSV; method-specific processed files retain their direct LCA
+#' assignments. Legacy final-only adoption preserves an unmodified base table
+#' so this option can also be changed without rerunning BLAST.
 #' Corrupt final output only requires merging again. Failed replacements retain
 #' the checkpoint of the completed file still present at its original path.
 #' A directory lock prevents concurrent runs writing the same outputs; stale
@@ -151,7 +163,8 @@
 #'
 #' `blastn_taxo_assignment_provenance.rds` records parameters, versions, database
 #' identity, query/hit counts, stage records, unresolved TaxID counts and assignment
-#' summaries. A legacy final-only adoption records its unverified provenance in
+#' summaries. `output_options$addExtra` records whether extra kingdom assignment
+#' was enabled. A legacy final-only adoption records its unverified provenance in
 #' the consensus checkpoint. Existing callers selecting rank columns by name
 #' remain compatible; callers assuming exactly nine columns must account for the
 #' five appended columns. The previous implementation documented a returned table
@@ -163,7 +176,7 @@
 #' arguments <- list(
 #'   blastapp_path = "/tools/blastn", method = "both", queries = "ASVs.fasta",
 #'   db = "/databases/nt", output_path = "blast_results", nthreads = 4,
-#'   taxonomy_db = "accessionTaxa.sql"
+#'   taxonomy_db = "accessionTaxa.sql", addExtra = TRUE
 #' )
 #' result <- do.call(blastn_taxo_assignment, arguments)
 #' # After interruption, use the same call: completed stages are skipped.
@@ -200,8 +213,12 @@ blastn_taxo_assignment <- function(
     taxonly = "TRUE",
     resume = TRUE,
     overwrite = FALSE,
-    taxonomy_db = NULL
+    taxonomy_db = NULL,
+    addExtra = TRUE
 ) {
+  if (!is.logical(addExtra) || length(addExtra) != 1L || is.na(addExtra)) {
+    stop("`addExtra` must be TRUE or FALSE.", call. = FALSE)
+  }
   method <- match.arg(method, c("megablast", "blastn", "both"))
   pident <- match.arg(pident, c("before", "after", "no"))
   for (flag in list(resume, overwrite, update)) if (!is.logical(flag) || length(flag) != 1L || is.na(flag)) stop("resume, overwrite and update must be TRUE or FALSE.", call. = FALSE)
@@ -224,6 +241,10 @@ blastn_taxo_assignment <- function(
   legacy_file <- file.path(output_path, "blastn_taxo_assingment.csv")
   if (!resume && !overwrite && any(file.exists(c(outputs, processed, final_file, legacy_file)))) stop("Existing results found. Use resume=TRUE, a new output directory, or overwrite=TRUE for an explicit fresh run.", call. = FALSE)
   versions <- .biohelper_blast_versions()
+  output_options <- .biohelper_extra_kingdom_signature(addExtra)
+  transform_final <- function(out) {
+    if (addExtra) .biohelper_blast_extra_kingdoms(out, taxonomy_db = taxonomy_db) else out
+  }
   parameters <- list(minSim = minSim, minCov = minCov, pident = pident,
                      pgenus = pgenus, pfamily = pfamily, porder = porder,
                      pclass = pclass, pphylum = pphylum, pkingdom = pkingdom, taxonly = taxonly)
@@ -232,23 +253,46 @@ blastn_taxo_assignment <- function(
   query_fingerprint <- .biohelper_file_fingerprint(queries)
   reference <- .biohelper_blast_db_identity(db)
   configuration <- list(method = method, queries = query_fingerprint, database = reference,
-    options = options[methods], parameters = parameters, versions = versions,
+    options = options[methods], parameters = parameters, versions = versions, output_options = output_options,
     taxonomy = .biohelper_file_fingerprint(.biohelper_lca_db_path(taxonomy_db), content = FALSE))
   final_metadata_file <- file.path(checkpoints, "consensus.rds")
   final_metadata <- if (file.exists(final_metadata_file)) tryCatch(readRDS(final_metadata_file), error = function(e) NULL) else NULL
-  if (resume && !update && isTRUE(final_metadata$adopted_final) &&
-      identical(final_metadata$key, .biohelper_object_hash(configuration)) &&
-      identical(final_metadata$output, .biohelper_file_fingerprint(final_file))) {
-    out <- .biohelper_read_assignment_csv(final_file, ids = ids)
-    message("Consensus merging: SKIPPED (adopted final; provenance unverified)")
-    return(invisible(out))
+  if (resume && !update && isTRUE(final_metadata$adopted_final)) {
+    if (identical(final_metadata$key, .biohelper_object_hash(configuration)) &&
+        identical(final_metadata$output, .biohelper_file_fingerprint(final_file))) {
+      out <- .biohelper_read_assignment_csv(final_file, ids = ids)
+      message("Consensus merging: SKIPPED (adopted final; provenance unverified)")
+      return(invisible(out))
+    }
+    previous_configuration <- final_metadata$signature
+    previous_configuration$output_options <- NULL
+    base_configuration <- configuration
+    base_configuration$output_options <- NULL
+    if (!any(file.exists(c(outputs, processed))) &&
+        identical(previous_configuration, base_configuration)) {
+      if (!is.null(final_metadata$base_output)) {
+        source <- final_metadata$base_output$path
+        if (!identical(final_metadata$base_output, .biohelper_file_fingerprint(source))) {
+          stop("The preserved legacy base table is missing or changed; restore it before changing addExtra.", call. = FALSE)
+        }
+      } else if (is.null(final_metadata$signature$output_options) &&
+                 identical(final_metadata$output, .biohelper_file_fingerprint(final_file))) {
+        # Before addExtra was supported, adopted finals contained direct taxonomy.
+        source <- final_file
+      } else {
+        stop("No unmodified legacy base table is available to change addExtra safely.", call. = FALSE)
+      }
+      out <- .biohelper_adopt_legacy_final(source, final_file, ids, configuration,
+        checkpoints, overwrite, transform = transform_final)
+      if (!is.null(out)) return(invisible(out))
+    }
   }
   # A final-only legacy analysis can be recovered without rerunning BLAST.
   # When intermediates exist, use them to recover the new alignment statistics.
   if (resume && !update && is.null(final_metadata) && !any(file.exists(c(outputs, processed)))) {
     candidate <- if (file.exists(final_file)) final_file else legacy_file
     if (file.exists(candidate)) {
-      out <- .biohelper_adopt_legacy_final(candidate, final_file, ids, configuration, checkpoints, overwrite)
+      out <- .biohelper_adopt_legacy_final(candidate, final_file, ids, configuration, checkpoints, overwrite, transform = transform_final)
       if (!is.null(out)) return(invisible(out))
     }
   }
@@ -296,7 +340,8 @@ blastn_taxo_assignment <- function(
     tables[[search]] <- stage$value
     stages[[paste0(search, "_taxonomy")]] <- stage$metadata
   }
-  signature <- list(schema = "blast_consensus_v2", inputs = lapply(methods, function(x) stages[[paste0(x, "_taxonomy")]]$output),
+  signature <- list(schema = "blast_consensus_v3", output_options = output_options,
+    taxonomy = if (addExtra) database[c("identity", "schema")] else NULL, inputs = lapply(methods, function(x) stages[[paste0(x, "_taxonomy")]]$output),
     input_generations = lapply(methods, function(x) stages[[paste0(x, "_taxonomy")]]$generation),
     queries = query_fingerprint, version = versions$biohelper,
     implementation = .biohelper_implementation_hash(list(.biohelper_merge_blast_taxonomy_tables,
@@ -305,6 +350,7 @@ blastn_taxo_assignment <- function(
     run = function(path) {
       merged <- .biohelper_merge_blast_taxonomy_tables(tables)
       out <- .biohelper_pad_assignments(.biohelper_format_blastn_taxo_assignment_output(merged), ids)
+      if (addExtra) out <- .biohelper_blast_extra_kingdoms(out, database = database)
       readr::write_csv(out, path, na = "NA")
       list(features = nrow(out), resolution = table(rowSums(!is.na(out[, tolower(.biohelper_taxonomy_output_ranks()), drop = FALSE]))),
            assignment_methods = table(out$assignment_method, useNA = "ifany"), support_methods = table(out$support_method, useNA = "ifany"))
@@ -313,7 +359,7 @@ blastn_taxo_assignment <- function(
   stages$consensus <- stage$metadata
   provenance <- list(complete = TRUE, created_utc = format(Sys.time(), tz = "UTC", usetz = TRUE),
     versions = versions, blast = executable, reference_database = reference,
-    taxonomy_database = database[c("identity", "provenance")], parameters = parameters,
+    taxonomy_database = database[c("identity", "provenance")], parameters = parameters, output_options = output_options,
     searches = options[methods], query_count = length(ids), hit_counts = lapply(raw, function(x) x$hit_count),
     input_provenance_verified = all(vapply(stages, function(x) isTRUE(x$provenance_verified), logical(1))), stages = stages)
   .biohelper_atomic_rds(provenance, file.path(output_path, "blastn_taxo_assignment_provenance.rds"))

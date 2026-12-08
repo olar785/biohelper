@@ -37,7 +37,12 @@
 #' @param
 #' priority_df    Taxonomic dataframe to prioritize in case of discrepancy between assignments (default is NA).
 #' @param
-#' addExtra       Currently adds the TSAR and Archaeplastida (excl. Viridiplantae) groups under the Kingdom rank (default is TRUE). This is to make it easier to dissociate the Plantea and TSAR group from Metazoans
+#' addExtra Logical, default TRUE. Forwarded to [taxo_normalisation()]. When
+#' kingdom is requested, [extra_taxo_assignment()] fills missing kingdoms with
+#' the custom labels `Protozoa`, `Archaeplastida (excl. Viridiplantae)` or
+#' `Fungi` where its rules match. Existing kingdoms are preserved. See
+#' [extra_taxo_assignment()] for the starting groups, matching rules and the
+#' broad interpretation of `Protozoa`. Set FALSE to retain direct NCBI kingdoms.
 #' @param
 #' spnc           Only needs to be applied if the Genus is not present under the Species column (default is FALSE).
 #' @param ambiguity How to resolve competing NCBI name matches within each

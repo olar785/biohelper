@@ -40,7 +40,12 @@ as feature IDs; they can still be the legacy first-column source.}
 
 \item{priority_df}{Taxonomic dataframe to prioritize in case of discrepancy between assignments (default is NA).}
 
-\item{addExtra}{Currently adds the TSAR and Archaeplastida (excl. Viridiplantae) groups under the Kingdom rank (default is TRUE). This is to make it easier to dissociate the Plantea and TSAR group from Metazoans}
+\item{addExtra}{Logical, default TRUE. Forwarded to \code{\link[=taxo_normalisation]{taxo_normalisation()}}. When
+kingdom is requested, \code{\link[=extra_taxo_assignment]{extra_taxo_assignment()}} fills missing kingdoms with
+the custom labels \code{Protozoa}, \verb{Archaeplastida (excl. Viridiplantae)} or
+\code{Fungi} where its rules match. Existing kingdoms are preserved. See
+\code{\link[=extra_taxo_assignment]{extra_taxo_assignment()}} for the starting groups, matching rules and the
+broad interpretation of \code{Protozoa}. Set FALSE to retain direct NCBI kingdoms.}
 
 \item{spnc}{Only needs to be applied if the Genus is not present under the Species column (default is FALSE).}
 

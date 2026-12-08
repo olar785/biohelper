@@ -26,7 +26,8 @@ blastn_taxo_assignment(
   taxonly = "TRUE",
   resume = TRUE,
   overwrite = FALSE,
-  taxonomy_db = NULL
+  taxonomy_db = NULL,
+  addExtra = TRUE
 )
 }
 \arguments{
@@ -98,6 +99,14 @@ This does not force rerunning a valid checkpoint when resume=TRUE.}
 taxizedb names/nodes schemas and taxonomizr \code{accessionTaxa.sql} schemas.
 Default NULL uses biohelper's managed cache if present, otherwise taxizedb's
 existing local \code{NCBI.sql}. This is distinct from the BLAST sequence \code{db}.}
+
+\item{addExtra}{Logical, default TRUE. After combining the BLAST/LCA
+assignments, fill missing kingdoms using the same starting groups as
+\code{\link[=extra_taxo_assignment]{extra_taxo_assignment()}}. Possible added labels are \code{Protozoa},
+\verb{Archaeplastida (excl. Viridiplantae)} and \code{Fungi}. Existing kingdoms,
+other taxonomy ranks and alignment statistics are preserved. Matching uses
+the retained consensus names and \code{taxonomy_db}, supporting both database
+schemas below. FALSE retains the direct BLAST/LCA kingdom assignments.}
 }
 \value{
 Invisibly returns the final data.frame and writes it as CSV, with
@@ -114,7 +123,8 @@ ASVs without qualifying hits have missing taxonomy/statistics/provenance.
 
 \code{blastn_taxo_assignment_provenance.rds} records parameters, versions, database
 identity, query/hit counts, stage records, unresolved TaxID counts and assignment
-summaries. A legacy final-only adoption records its unverified provenance in
+summaries. \code{output_options$addExtra} records whether extra kingdom assignment
+was enabled. A legacy final-only adoption records its unverified provenance in
 the consensus checkpoint. Existing callers selecting rank columns by name
 remain compatible; callers assuming exactly nine columns must account for the
 five appended columns. The previous implementation documented a returned table
@@ -145,6 +155,11 @@ are preserved by renaming. Search stdout/stderr is retained in per-method logs.
 Rerun the same call after interruption. Changing LCA parameters invalidates
 processed tables and consensus, not BLAST. Changing one method's search
 options invalidates that search and its downstream results independently.
+Changing \code{addExtra} recalculates only the final table, reusing completed
+searches and LCA assignments. The added groups appear in the returned table
+and final CSV; method-specific processed files retain their direct LCA
+assignments. Legacy final-only adoption preserves an unmodified base table
+so this option can also be changed without rerunning BLAST.
 Corrupt final output only requires merging again. Failed replacements retain
 the checkpoint of the completed file still present at its original path.
 A directory lock prevents concurrent runs writing the same outputs; stale
@@ -222,7 +237,7 @@ not LCA confidence, and need not individually justify the whole consensus.
 arguments <- list(
   blastapp_path = "/tools/blastn", method = "both", queries = "ASVs.fasta",
   db = "/databases/nt", output_path = "blast_results", nthreads = 4,
-  taxonomy_db = "accessionTaxa.sql"
+  taxonomy_db = "accessionTaxa.sql", addExtra = TRUE
 )
 result <- do.call(blastn_taxo_assignment, arguments)
 # After interruption, use the same call: completed stages are skipped.

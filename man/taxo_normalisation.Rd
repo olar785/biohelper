@@ -32,9 +32,14 @@ excluded from the ordered-name search; they are not taxonomy ranks.}
 names and nodes (for example \code{accessionTaxa.sql}). This is used for name lookup,
 ancestry and output ranks. It is separate from the BLAST sequence database \code{db}.}
 
-\item{addExtra}{Logical, default TRUE. Apply the existing extra kingdom-group
-assignments, including Protozoa and Archaeplastida (excluding Viridiplantae),
-where applicable. Set FALSE to retain the NCBI kingdom assignments directly.}
+\item{addExtra}{Logical, default TRUE. When \code{ranks} includes kingdom, call
+\code{\link[=extra_taxo_assignment]{extra_taxo_assignment()}} to fill missing kingdom values with the custom
+labels \code{Protozoa}, \verb{Archaeplastida (excl. Viridiplantae)} or \code{Fungi} where
+its rules match. Existing kingdom assignments are preserved. \code{Protozoa} is
+a broad grouping that includes Haptista and Cryptista.
+See \code{\link[=extra_taxo_assignment]{extra_taxo_assignment()}} for the starting
+groups, descendant matching and coverage limitations. Set FALSE to retain
+the NCBI kingdom assignments directly.}
 
 \item{spnc}{Logical, default FALSE. If TRUE, join the final two taxonomic
 columns as genus and species epithet. This is an explicit formatting request,
