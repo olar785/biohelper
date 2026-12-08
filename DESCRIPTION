@@ -53,8 +53,7 @@ biocViews:
 Remotes:
     donaldtmcknight/microDecon,
     microbiome/microbiome,
-    mikemc/speedyseq,
-    bioc::phyloseq
+    mikemc/speedyseq
 Suggests: 
     arrow,
     curl,

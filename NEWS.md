@@ -93,6 +93,9 @@
 
 ## Other corrections
 
+- Installation resolves `phyloseq` through the normal Bioconductor repositories
+  rather than a redundant `bioc::` Git remote. This avoids the release-version
+  parsing failure in remotes while retaining `phyloseq` as a required dependency.
 - `taxo_bar_plot()` preserves supplied `n_rank1` values and uses `n_rank2` to
   control lower-rank taxa per group.
 - `taxo_merge()` returns lowercase taxonomy rank columns by default.

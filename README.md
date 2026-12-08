@@ -7,7 +7,11 @@ and resumable BLAST updates. Install it from `main`:
 
 ```r
 if (!requireNamespace("remotes", quietly = TRUE)) install.packages("remotes")
-remotes::install_github("olar785/biohelper", ref = "main", upgrade = "never")
+if (!requireNamespace("BiocManager", quietly = TRUE)) install.packages("BiocManager")
+remotes::install_github(
+  "olar785/biohelper", ref = "main", upgrade = "never",
+  repos = BiocManager::repositories()
+)
 ```
 
 Restart R after installation and check `packageVersion("biohelper")`. See
