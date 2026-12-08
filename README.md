@@ -2,7 +2,237 @@
 
 Helper functions for various bioinformatics, data visualisation and analysis operations, including taxonomic normalisation, ASV decontamination, barplot of taxonomic composition, etc.
 
-The package can be installed with: 
+Version `0.25.0` includes the taxonomy normalisation, extra kingdom assignment
+and resumable BLAST updates. Install it from `main`:
 
-if (!require("remotes")) install.packages("remotes");
-remotes::install_github("olar785/biohelper")
+```r
+if (!requireNamespace("remotes", quietly = TRUE)) install.packages("remotes")
+remotes::install_github("olar785/biohelper", ref = "main", upgrade = "never")
+```
+
+Restart R after installation and check `packageVersion("biohelper")`. See
+[NEWS.md](NEWS.md) for changes and output compatibility notes.
+
+The development branch remains available for testing:
+
+```r
+remotes::install_github("olar785/biohelper", ref = "development", upgrade = "never")
+```
+
+## Local BLAST checking during taxonomy merging
+
+`taxo_merge()` first finds the NCBI name candidates in every input, combines the
+ASVs selected for checking, and reads the FASTA once. Identical DNA is searched
+once across all tables; different DNA keeps its own evidence even when taxonomy
+labels match. Cached hits are reused, and all remaining sequences run in one
+local BLAST batch. Results are applied to each input before merging.
+Inputs can use ASV IDs in row names (such as a SILVA taxonomy matrix/dataframe)
+or an explicit column such as `asv`, `feature_id` or `otu`. An ID column can be
+anywhere in the table and takes precedence over row names. If neither a named
+feature-ID field nor explicit row names are available, the legacy first-column
+convention is retained, including custom headers such as `X`. Generic `id`
+columns are not automatically treated as ASV identifiers. Default sequential
+row numbers are not treated as ASV IDs. Conflicting
+duplicate identifiers are rejected before lookup or BLAST; identical duplicate
+rows are collapsed.
+When row names and a custom first column are both plausible ID sources but
+disagree, select explicitly. This also lets you choose a generic `id` column
+when it really contains ASV IDs:
+
+```r
+# Optional overrides; inputs omitted from this list use automatic detection.
+id_choices <- list(silva = NA, legacy = 1L, custom = "my_feature_ids")
+# Supply id_cols = id_choices in taxo_merge(). NA selects row names.
+```
+To use local sequences to distinguish
+ambiguous NCBI name matches, with an LCA fallback:
+
+```r
+consensus_taxo <- biohelper::taxo_merge(
+  df_list = list(silva = taxa_silva, pr2 = taxa_pr2, blast = blastn),
+  sqlFile = sqlFile,
+  addExtra = addExtra,
+  ambiguity = "blast_check",
+  sequences = dna,               # named ASV sequences, or a FASTA path
+  db = db,                       # formatted BLAST database with TaxIDs
+  blastapp_path = blastapp_path,
+  blast_options = list(
+    remote = FALSE,
+    scope = "ambiguous",
+    fallback = "lca",            # default when BLAST cannot resolve a name
+    cache_dir = "blast_cache",
+    nthreads = 4,                 # choose according to available local CPUs
+    verbose = TRUE,
+    progress_seconds = 300       # default: every five minutes
+  )
+)
+```
+
+`sqlFile` supplies NCBI names and ancestry; `db` supplies reference sequences.
+The same sequences are matched by ASV ID to each table. The default remains
+one thread unless `nthreads` is supplied. Progress shows matching counts, distinct
+ambiguous ASVs (a distinct total across tables), selected ASVs/DNA sequences,
+cache reuse, the active task/database/thread count, elapsed time in minutes
+every five minutes while BLAST runs, and fallback/merge stages. It does not invent a completion
+percentage for BLAST. Set `verbose = FALSE` to suppress progress; warnings remain.
+Standalone `taxo_normalisation()` uses the same batching, sequence deduplication
+and progress options. Name matching also groups identical ordered profiles and
+reuses NCBI name/lineage lookups; individual ASV diagnostics are retained.
+Missing ASV sequences or inconclusive evidence
+use the configured ambiguity fallback; search execution failures stop the call.
+BLAST checking resolves name ambiguity within each input. Disagreements between
+inputs still follow the existing merge/majority rules; they do not trigger a
+second BLAST search. The returned table contains only feature IDs and taxonomy
+ranks. The reports for each input remain available separately:
+
+```r
+reports <- attr(consensus_taxo, "normalisation")
+reports$pr2$blast$diagnostics  # checking decisions for PR2
+reports$pr2$ambiguity         # remaining name ambiguities and fallback decisions
+```
+
+These reports describe normalisation of each input, before the final merge.
+
+## Local BLAST checking during standalone normalisation
+
+The same options can be used directly with `taxo_normalisation()`:
+
+```r
+normalised_taxo <- biohelper::taxo_normalisation(
+  obj = taxa_pr2,
+  sqlFile = "/databases/accessionTaxa.sql", # NCBI names and ancestry
+  sequences = "uniqueSeqs.fasta",          # ASV IDs must match the taxonomy
+  ambiguity = "blast_check",
+  db = "/databases/nt",                    # BLAST sequence database prefix
+  blastapp_path = "/usr/local/bin/blastn",
+  blast_options = list(
+    remote = FALSE,
+    scope = "ambiguous",
+    nthreads = 4,
+    cache_dir = "blast_cache"
+  )
+)
+attr(normalised_taxo, "blast_check")$diagnostics
+attr(normalised_taxo, "ambiguity")
+```
+
+For both functions, omitted BLAST options use LCA as the ambiguity fallback and
+show elapsed minutes every five minutes. Set `fallback = "first"` explicitly
+for the previous BLAST fallback behaviour, or `fallback = "unassigned"` to clear
+remaining ambiguous assignments. The separate name-only `ambiguity = "first"`
+default does not run BLAST. `?taxo_merge` and `?taxo_normalisation` include full
+local BLAST examples and argument descriptions.
+
+## Restartable BLAST taxonomy assignment
+
+`blastn_taxo_assignment()` independently checkpoints each megablast/blastn search,
+each LCA assignment and final merging. Rerunning an interrupted call reuses valid
+completed stages. Changing LCA thresholds reuses raw searches; changing one
+method's search options invalidates only that method and its downstream results.
+
+```r
+arguments <- list(
+  blastapp_path = "/tools/blastn", method = "both", queries = "ASVs.fasta",
+  db = "/databases/nt",                 # formatted BLAST sequence database
+  taxonomy_db = "accessionTaxa.sql",    # separate local taxonomy SQLite file
+  output_path = "blast_results", nthreads = 4
+)
+result <- do.call(biohelper::blastn_taxo_assignment, arguments)
+# After interruption: same call; completed stages print SKIPPED.
+result <- do.call(biohelper::blastn_taxo_assignment, arguments)
+# Recalculate taxonomy without repeating searches.
+arguments$minSim <- 98
+revised <- do.call(biohelper::blastn_taxo_assignment, arguments)
+```
+
+`resume = TRUE, overwrite = FALSE` is the default. Superseded files and their
+checkpoint provenance are preserved under `.biohelper/archive` after a validated
+replacement succeeds. Hard links or renaming avoid copying large files solely
+for checkpointing. Archives can grow and are not automatically purged.
+`resume = TRUE, overwrite = TRUE` still reuses valid checkpoints, but permits
+discarding superseded results. An explicit fresh run uses
+`resume = FALSE, overwrite = TRUE`; `FALSE/FALSE` refuses to replace requested
+existing results. Output directories have a process lock; dead same-host locks
+are recovered, while cross-host/unverifiable locks require confirming the previous
+process stopped. Use a different output directory for concurrent analyses.
+
+The final genuine CSV is **`blastn_taxo_assignment.csv`**, containing every query
+ASV, sorted by identifier, with no row-name column and NA for missing values:
+
+```text
+asv,domain,kingdom,phylum,class,order,family,genus,species,pident,qcovs,evalue,assignment_method,support_method
+```
+
+The five new fields follow `species`. Statistics are numeric, but
+`phyloseq::tax_table()` can coerce them to character alongside taxonomy names.
+Representative statistics come from **one hit**, ranked by lowest E-value,
+highest bitscore, highest identity, highest coverage, then subject ID, with a
+canonical final tie-breaker. They are alignment measurements, not LCA confidence.
+Processed tables retain the selected subject, bitscore and TaxIDs, plus the
+legacy identity/coverage aliases. `taxo_normalisation()` preserves the new
+metadata and excludes it from its ordered-name search.
+
+Compatible classifications retain the more resolved method and its statistics.
+Identical or equally resolved compatible results use the representative-hit
+ranking to choose their source; complete method ties prefer megablast.
+`assignment_method` is megablast/blastn for an unmodified chosen classification.
+Actual disagreements truncate the first conflicting rank and all finer ranks,
+setting `assignment_method = "consensus"`. `support_method` identifies the single
+method providing statistics, even for a truncated consensus; it is NA when no
+statistics exist. ASVs without qualifying hits have missing taxonomy/statistics.
+
+Small RDS records under `.biohelper/stages`, per-search logs and
+`blastn_taxo_assignment_provenance.rds` record file hashes, parameters, versions,
+reference identity, stage completion, hit/query counts, unresolved TaxIDs and
+assignment summaries. Sequence database identity uses available file names,
+sizes and modification times rather than hashing an entire large database.
+After replacing a reference without changing its recorded identity, use a new
+database prefix or an explicit fresh run.
+
+Legacy raw files without metadata require structural/query-ID validation and
+are adopted with an explicit warning that their original parameters/reference
+versions are unknown. Empty raw files without completion metadata are rerun;
+completed empty stages with metadata are reusable. Old processed files without
+new statistics are recalculated from reusable raw hits. The misspelled
+`blastn_taxo_assingment.csv` is detected and preserved. A final-only legacy
+analysis can be migrated without searches, but unavailable statistics/provenance
+remain NA and are marked unverified. Name-based rank selection remains compatible;
+code assuming exactly nine output columns must account for five appended fields.
+The wrapper now returns its documented data.frame; previously it inadvertently
+returned NULL.
+
+## Local taxonomy reliability and LCA corrections
+
+`update = FALSE` never downloads. `taxonomy_db` accepts existing taxizedb or
+taxonomizr SQLite names/nodes databases. NULL uses biohelper's managed cache if
+present, otherwise the existing taxizedb `NCBI.sql`. Missing/inaccessible/corrupt
+databases fail early; unresolved TaxIDs remain missing. Lookups batch unique IDs
+and shared ancestors through one read-only SQLite connection per LCA call. They
+do not query taxonomy online. Concurrent database changes cause a retryable error.
+
+`update = TRUE` performs **one** staged update before assignment, not one per
+search method. It uses the [official HTTPS NCBI taxonomy archive](https://support.nlm.nih.gov/kbArticle/?pn=KA-05543),
+builds compact names/nodes tables and validates SQLite/name/parent integrity
+before publication. Failed transfers/builds preserve the current cache; successful
+replacements archive it. Installed taxizedb code and its shared database are
+untouched. The compact cache omits taxizedb's large hierarchy table and uses
+biohelper's own reader. To update, omit an explicitly selected external database
+or choose a new database path; external databases are not replaced in place.
+
+Thresholds remain species 97%, genus 95%, family 87%, order 83%, class 81%,
+phylum 79%, kingdom 71%; minCov=80 filters qcovs. minSim is the species threshold,
+not an overall hit-identity filter. `pident="before"` masks each hit before LCA;
+`"after"` masks LCA ranks using the representative hit; `"no"` disables identity
+masking. Standalone lcaPident defaults to no; the wrapper defaults to before.
+Literal legacy search defaults remain unchanged: BLAST interprets perc_identity
+values as percentages, not fractions.
+
+Assignments can change where the old fine-to-broad loop concealed a broader
+conflict, a merged hit's additional TaxIDs were discarded, or an unresolved or identity-masked
+representative suppressed other known lineage evidence. Conflicts are now
+checked broad-to-narrow, all reference TaxIDs participate, and known evidence is
+retained. Deterministic representative selection can also change after-mode
+masking when E-value ties have different identities. Other threshold methodology
+is preserved. `ftbl_file` and `taxonly` remain accepted for compatibility: the
+former remains unused, and the latter does not remove required statistics.
+See `?blastn_taxo_assignment` and `?lcaPident` for complete details.

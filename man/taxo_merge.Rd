@@ -11,11 +11,28 @@ taxo_merge(
     "Species"),
   priority_df = NA,
   addExtra = T,
-  spnc = F
+  spnc = F,
+  ambiguity = c("first", "lca", "unassigned", "blast_check"),
+  sequences = NULL,
+  db = NULL,
+  blastapp_path = unname(Sys.which("blastn")),
+  blast_options = list(),
+  id_cols = NULL
 )
 }
 \arguments{
-\item{df_list}{List of dataframes with taxonomic assignment}
+\item{df_list}{List of dataframes or matrices with taxonomic assignments.
+Feature IDs may be in explicit row names (including a SILVA taxonomy table),
+or a case-insensitive column named \code{feature_id}, \code{feature.id}, \code{asv}, \code{asvs},
+\code{otu}, \code{otus}, \code{motu}, \code{motus}, \code{zotu}, \code{zotus} or \code{qseqid}, anywhere in
+the table. An ID column takes precedence over row names. Identical duplicate
+rows are collapsed; conflicting duplicate IDs or disagreeing ID columns
+raise an error before lookup or BLAST. Default sequential row numbers are
+not inferred to be ASV IDs. Without a recognised ID column or explicit row
+names, the first column is used as in older versions, including custom and
+CSV-generated headers. A first column labelled as taxonomy requires an
+explicit choice if there are no IDs. Generic \code{id} columns are not detected
+as feature IDs; they can still be the legacy first-column source.}
 
 \item{sqlFile}{Path to NCBI taxonomic reference database}
 
@@ -23,9 +40,67 @@ taxo_merge(
 
 \item{priority_df}{Taxonomic dataframe to prioritize in case of discrepancy between assignments (default is NA).}
 
-\item{addExtra}{Currently adds the TSAR and Archaeplastida (excl. Viridiplantae) groups under the Kingdom rank (default is TRUE). This is to make it easier to dissociate the Plantea and TSAR group from Metazoans}
+\item{addExtra}{Logical, default TRUE. Forwarded to \code{\link[=taxo_normalisation]{taxo_normalisation()}}. When
+kingdom is requested, \code{\link[=extra_taxo_assignment]{extra_taxo_assignment()}} fills missing kingdoms with
+the custom labels \code{Protozoa}, \verb{Archaeplastida (excl. Viridiplantae)} or
+\code{Fungi} where its rules match. Existing kingdoms are preserved. See
+\code{\link[=extra_taxo_assignment]{extra_taxo_assignment()}} for the starting groups, matching rules and the
+broad interpretation of \code{Protozoa}. Set FALSE to retain direct NCBI kingdoms.}
 
 \item{spnc}{Only needs to be applied if the Genus is not present under the Species column (default is FALSE).}
+
+\item{ambiguity}{How to resolve competing NCBI name matches within each
+input: \code{"first"} (default), \code{"lca"}, \code{"unassigned"}, or \code{"blast_check"}.
+Passed to \code{\link[=taxo_normalisation]{taxo_normalisation()}} before merging. This is separate from
+resolving disagreements between input tables during the merge.}
+
+\item{sequences}{Shared ASV sequences as a FASTA path, named DNAStringSet,
+or named character vector. Sequence IDs are matched separately to each
+input's feature IDs. Used only with \code{ambiguity = "blast_check"}.
+The FASTA is read once for the complete call.}
+
+\item{db}{Formatted BLAST sequence database prefix or resolvable database
+name, as in \code{\link[=blastn_taxo_assignment]{blastn_taxo_assignment()}}. Separate from \code{sqlFile}; local
+reference sequences must have TaxIDs. Used only for BLAST checking.}
+
+\item{blastapp_path}{Path to the \code{blastn} executable. Defaults to detection
+on PATH. Used only when a new local BLAST search is needed.}
+
+\item{blast_options}{Named list of settings passed to \code{\link[=taxo_normalisation]{taxo_normalisation()}}.
+Local searches are the default (\code{remote = FALSE}), with \code{scope = "ambiguous"}
+and \code{fallback = "lca"}. Remaining ambiguous names use their common ancestor
+when evidence is insufficient or a matching sequence is missing.
+A shared persistent \code{cache_dir} reuses searches
+for identical sequences across tables and calls. All inputs are matched to
+NCBI first, then their selected ASVs are combined into one BLAST batch of
+uncached, distinct DNA sequences. Even \code{refresh = TRUE} searches each distinct
+sequence once per call. \code{feature_ids}, when supplied, selects from the union
+of input ASV IDs. The online \code{max_remote_queries} limit applies to the pooled
+search. \code{verbose = TRUE} reports counts and progress, including elapsed-time
+updates in minutes every five minutes (\code{progress_seconds = 300}) while local
+BLAST runs. \code{nthreads = 1}
+remains the default; supply a higher thread count to use more local CPUs.
+See \code{\link[=taxo_normalisation]{taxo_normalisation()}}
+for all options and screening defaults. Search failures stop the call.}
+
+\item{id_cols}{Optional list of ID-source overrides, matched by \code{df_list}
+names (a named subset is allowed), or by position with one entry per input.
+Each entry is a column name (case-insensitive), a positive column number,
+\code{NA} to use explicit row names, or \code{NULL} for automatic detection.
+Named feature-ID fields take precedence automatically, followed by row
+names, then the legacy first column. If row names and a custom first column
+are both plausible but disagree, choose explicitly instead of guessing.
+For example, \code{id_cols = list(silva = NA, legacy = 1L)}.}
+}
+\value{
+A data.frame with \code{feature_id} and requested lowercase taxonomy
+ranks. BLAST alignment and provenance columns are excluded from merging and
+are not returned. Each input is normalised using the supplied options;
+the merged result is not normalised again. For a non-default \code{ambiguity}
+strategy, \code{attr(result, "normalisation")} contains one report per input
+(retaining list names when supplied), each with \code{blast} and \code{ambiguity}
+diagnostics from \code{\link[=taxo_normalisation]{taxo_normalisation()}}. These reports describe the input
+normalisations, rather than the later merge decisions.
 }
 \description{
 This function takes in a list of taxonomic assignment dataframes, normalizes the
@@ -34,11 +109,12 @@ taxonomic resolution between the assignments if there is consensus across
 all assigned ranks and dataframes. Otherwise, it assigns taxonomy the Last common
 ancestor (LCA) if there is a consensus (>50\%) across dataframes.
 By using the 'priority_df' option, it is also possible to use the taxonomy of a specific dataframe (assignment) instead of using LCA.
-\code{taxo_merge()} standardises the highest taxonomic rank to one \code{Domain}
-column in the returned table.
+\code{taxo_merge()} returns lowercase rank column names and standardises the
+highest taxonomic rank to one \code{domain} column in the returned table.
 
 Importantly, this function requires the download of NCBI taxonomic database (~65 GB).
-Additionally, the first column of the dataframe needs to be the feature id (e.g. ASV, OTU, MOTU, ZOTU identifier, etc.).
+Feature IDs can be supplied in named ID columns, explicit row names, or
+the legacy first column. Use \code{id_cols} when the source is unclear.
 
 This takes few minutes to install using the following command:
 prepareDatabase('accessionTaxa.sql') # From the taxonomizr R package.
@@ -55,6 +131,32 @@ taxo_merge(
   priority_df = NA,
   addExtra = TRUE,
   spnc = FALSE
+)
+
+# Local BLAST: LCA fallback and five-minute progress updates are defaults.
+consensus_taxo <- taxo_merge(
+  df_list = list(silva = taxa_silva, pr2 = taxa_pr2, blast = blastn),
+  sqlFile = "/databases/accessionTaxa.sql", # NCBI names and ancestry
+  sequences = "uniqueSeqs.fasta",          # ASV IDs must match each input
+  ambiguity = "blast_check",
+  db = "/databases/nt",                    # BLAST sequence database prefix
+  blastapp_path = "/usr/local/bin/blastn",
+  blast_options = list(
+    remote = FALSE,
+    scope = "ambiguous",
+    nthreads = 4,                          # choose for your computer
+    cache_dir = "blast_cache"              # reuse hits between R sessions
+  )
+)
+reports <- attr(consensus_taxo, "normalisation")
+reports$pr2$blast$diagnostics
+reports$pr2$ambiguity
+
+# Optional explicit choices for unusual tables; other inputs stay automatic.
+consensus_taxo <- taxo_merge(
+  df_list = list(silva = taxa_silva, legacy = custom_first_column_table),
+  sqlFile = "/databases/accessionTaxa.sql",
+  id_cols = list(silva = NA, legacy = 1L)
 )
 }
 }

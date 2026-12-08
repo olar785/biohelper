@@ -2,29 +2,110 @@
 % Please edit documentation in R/extra_taxo_assignment.R
 \name{extra_taxo_assignment}
 \alias{extra_taxo_assignment}
-\title{extra_taxo_assignment}
+\title{Fill missing kingdom values with custom eukaryote groups}
 \usage{
 extra_taxo_assignment(obj, sqlFile)
 }
 \arguments{
-\item{obj}{Object}
+\item{obj}{Taxonomy data.frame, matrix or phyloseq object. Use lowercase
+rank column names. Matching uses any available \code{phylum}, \code{class}, \code{order},
+\code{family}, \code{genus} and \code{species} columns. A missing \code{kingdom} column is added.}
 
-\item{sqlFile}{Path to the local NCBI taxonomy db}
+\item{sqlFile}{Path to a local NCBI taxonomy SQLite database containing
+names and nodes. Accession-to-TaxID tables are not required for this function.}
+}
+\value{
+A data.frame for data.frame or matrix input, or a phyloseq object
+for phyloseq input, with matching missing kingdom values filled.
+Other columns and row names are retained. The input object is not modified.
 }
 \description{
-This function takes in a pyloseq object with taxonomy data or a dataframe containing taxonomy information and currently adds the TSAR and
-Archaeplastida (excl. Viridiplantae) groups under the Kingdom rank. This script is particularly useful
-if taxonomy has been normalised using NCBI curated classification and nomenclature database
-(using the taxo_normalisation function of this package for example) where TSAR and Archaeplastida (excl. Viridiplantae) taxa
-are generally not assigned any information under Kingdom, making it difficult to dissociate metazoans from TSAR, or the Plantae group.
-Importantly, this function requires the download of NCBI taxonomic database.
-This takes few minutes to install using the following command:
-\code{taxonomizr::prepareDatabase('accessionTaxa.sql')}. The database is ~65 GB
-but the user can set \code{getAccessions = FALSE} to drastically reduce its size.
+Fill missing kingdom assignments in a taxonomy table or phyloseq object
+using curated starting groups and a local NCBI taxonomy database.
+The possible added labels are \code{Protozoa},
+\verb{Archaeplastida (excl. Viridiplantae)} and \code{Fungi}.
+Existing kingdom assignments are preserved.
 }
+\details{
+A kingdom is filled only when its value is \code{NA} or an empty string.
+Non-empty values, including existing NCBI kingdom assignments, are not
+replaced. Unmatched rows keep their original kingdom value.
+
+For each starting group below, \code{\link[taxonomizr:getId]{taxonomizr::getId()}} resolves its name
+against \code{sqlFile}. \code{\link[taxonomizr:getDescendants]{taxonomizr::getDescendants()}} retrieves descendant names
+at the available input ranks, from phylum through species. These descendants
+are combined with the starting names, so a group can also match directly
+when it is absent from an older database. Missing or ambiguous starting
+TaxIDs are not expanded. Matching is case-sensitive and depends on the
+names, ranks and relationships in the local database.
+
+A match in any checked rank is sufficient. The rules are applied in the
+following order. Once a kingdom is filled, later rules do not change it.
+\enumerate{
+\item \code{Protozoa} is a broad custom grouping. Starting names are
+Telonemia, Telonemida, Stramenopiles, Chrysophyceae, Alveolata, Rhizaria,
+Chromeraceae, Amoebozoa, Tubulinea, Discosea, Evosea, Elardia, Flabellinia,
+Echinamoebida, Breviatea, Filasterea, Discoba, Euglenozoa, Kinetoplastea,
+Jakobida, Heterolobosea, Tsukubamonas, Hemimastigophora, Provora,
+Nibbleridia, Nebulidia, Meteora, Haptista, Haptophyta, Centroplasthelida,
+Cryptista, Cryptophyceae, Ichthyosporea, Ancyromonadida, Choanoflagellata,
+Apusomonadidae, Apusomonadida, Nucleariidae, Rotosphaerida, Colpodellida,
+Colpodellaceae, Metamonada, Fornicata, Parabasalia, Preaxostyla, CRuMs,
+Collodictyonida, Collodictyonidae, Rigifilida, Mantamonas,
+Malawimonadida, Malawimonadidae, Malawimonas and Imasa.
+\item \verb{Archaeplastida (excl. Viridiplantae)} uses Rhodophyta,
+Bangiophyceae, Florideophyceae, Glaucophyta, Glaucocystophyceae,
+Rhodelphidia, Rhodelphis, Picozoa and Picomonadea. Chrysophyceae,
+Haptophyta and Cryptophyceae belong to the preceding custom grouping.
+Viridiplantae is not included among the starting groups.
+\item \code{Fungi} uses Aphelidea, retaining a broad fungal grouping.
+}
+
+Rank names are not reinterpreted. For example, a genus-only Meteora record
+can be recognised through \code{genus}, and its named species can be recognised
+through database descendants even when intermediate ranks are unavailable.
+Other columns and feature IDs are excluded from matching and are retained.
+}
+\section{Interpretation and coverage}{
+
+\code{Protozoa} combines multiple evolutionary lineages and includes
+photosynthetic as well as heterotrophic organisms.
+Green plants and green algae retain their NCBI kingdom assignment,
+typically \code{Viridiplantae}, and are excluded from the custom Archaeplastida
+label. If their kingdom is missing, these extra rules leave it missing.
+The Aphelidea-to-Fungi rule uses a broad fungal boundary whose acceptance
+depends on the classification adopted.
+
+Coverage depends on the starting lists, the available ranks and the local
+database. To keep the direct NCBI kingdom assignments when normalising
+taxonomy, use \code{taxo_normalisation(..., addExtra = FALSE)}.
+}
+
 \examples{
 \dontrun{
-data("ps_test_data")
-extra_taxo_assignment(obj = ps_test_data, sqlFile = 'accessionTaxa.sql')
+# Names and nodes suffice. Accession tables are unnecessary here.
+taxonomizr::prepareDatabase("accessionTaxa.sql", getAccessions = FALSE)
+taxa <- data.frame(
+  kingdom = NA_character_,
+  phylum = c("Haptophyta", "Glaucophyta", "Nebulidia")
+)
+extra_taxo_assignment(taxa, sqlFile = "accessionTaxa.sql")
 }
+}
+\references{
+Adl et al. (2019). Revisions to the Classification, Nomenclature, and
+Diversity of Eukaryotes. \doi{10.1111/jeu.12691}.
+
+Schön et al. (2021). Single cell genomics reveals plastid-lacking Picozoa
+are close relatives of red algae. \doi{10.1038/s41467-021-26918-0}.
+
+Galindo et al. (2023). Phylogenomics Supports the Monophyly of Aphelids
+and Fungi and Identifies New Molecular Synapomorphies.
+\doi{10.1093/sysbio/syac054}.
+
+Tikhonenkov et al. (2022). Microbial predators form a new supergroup of
+eukaryotes. \doi{10.1038/s41586-022-05511-5}.
+}
+\seealso{
+\code{\link[=taxo_normalisation]{taxo_normalisation()}}, \code{\link[=blastn_taxo_assignment]{blastn_taxo_assignment()}}
 }
