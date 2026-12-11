@@ -231,9 +231,16 @@ sensitive <- do.call(biohelper::blastn_taxo_assignment, arguments)
 ```
 
 Sensitive mode always applies the existing per-hit rank identity thresholds and
-coverage filter. Among named qualifying hits, it ranks by **bit score, then
-identity**, both descending. Coverage does not break taxonomic ties. It can resolve the **first conflicting
-rank**, provided the original evidence has no known conflict at broader ranks.
+coverage filter. Among named qualifying hits, it compares **bit score then
+identity** with **identity then bit score**, both descending. It assigns only
+when both rankings select the **same unique taxon**. A tie in one metric can be
+resolved by the other. Different unique winners retain LCA as `metric_conflict`;
+a best scoring pair shared by different taxa in either ranking retains LCA as
+`tied`. Compare taxa, not accessions; different references of the same taxon can
+lead the rankings. Different ordering among weaker competitors does not block
+an agreed winner. Coverage does not break taxonomic ties. Sensitive mode can
+resolve the **first conflicting rank**, provided the original evidence has no
+known conflict at broader ranks.
 Different species within one genus can yield a best-hit species. Different genera
 within one family can yield a best-hit genus, but species remains missing. The
 best-hit choice cannot replace the original broader LCA check. Missing broader
@@ -253,35 +260,32 @@ remain supported. Changing mode reuses valid raw searches and recalculates taxon
 Fallback routing and sensitive assignments cannot be reconstructed from a legacy
 final table without raw hit evidence.
 
-The final CSV and processed tables include `assignment_mode`,
-`conservative_taxonomy`, `assessed_rank`, and `assignment_rule`. The final
-conservative taxonomy is the result on the same evidence before `addExtra`,
-including pooled evidence for `both`. Diagnostics
-assess the first conflict, or the deepest named qualifying rank if none conflicts.
-`best_*` fields identify the top named qualifying taxon, accession, TaxID, percent
-identity, coverage and bit score. `alternative_*` fields identify the strongest
-qualifying **different taxon**, so repeated accessions of the same species do not
-hide the competitor. A displayed best_taxon in a tie does not imply assignment.
-`pident_gap` and `bitscore_gap` are best minus alternative, or NA without an
-alternative. Identity gaps may be negative when the better bit score wins.
-`retained_hits` counts BLAST records passing coverage/name filters before rank
-identity masking, including unresolved IDs and repeated records from both searches;
-`candidate_taxa` counts distinct qualifying taxa at the assessed rank. Gaps are
-alignment diagnostics, not confidence probabilities. Representative fields
-`pident`, `qcovs`, `evalue`, `bitscore`, `sseqid` and `staxid` remain a separate,
-coherent hit record; the diagnostic best hit can differ. `assignment_method`
-names the search supplying that representative record and never contains
-`consensus`. There is no `support_method` output column.
+The compact final table has **31 columns**. The main `pident`, `qcovhsp`,
+`qcovs`, `evalue`, `bitscore`, `sseqid`, `staxid` and `assignment_method` describe
+one eligible alignment at `assessed_rank`, consistent with the assigned lineage.
+Conservative mode uses the **lowest E-value among eligible supporting
+candidates**, then bit score, identity and individual coverage. This selects
+the displayed reference, not the LCA taxonomy. Sensitive mode reports the
+bit-score-first eligible candidate associated with its decision. Its main
+identity cannot come from an unrelated alignment below the rank threshold.
 
-`assignment_rule` uses `lca_agreement` for no known disagreement in the eligible
-named evidence (including a single hit), `lca_conflict` for a conflict retained
-under LCA, `best_hit` for sensitive resolution of the first conflict, `tied` for
-different taxa tied on bit score and identity, `unresolved` for retained hits
-without usable named taxonomy, and `no_hits` for no records remaining after
-coverage/name screening. That last label does not trigger fallback, which uses
-raw megablast hit presence. `candidate_taxa` counts distinct identity-qualified
-taxa at `assessed_rank`; `retained_hits` counts records before identity masking.
-Full field definitions are in `?lcaPident`.
+The coverage filter is now **`qcovhsp >= minCov`**, so coverage and identity apply
+to the same alignment segment. `qcovs` is retained as combined coverage against
+that reference; it is not used for filtering. Short segments do not become
+eligible because other segments against the reference increase `qcovs`.
+
+`best_taxon`, `assessed_rank`, `assignment_rule`, `alternative_*`, score gaps,
+`retained_hits` and `candidate_taxa` retain the decision context. Alternatives
+are ranked by E-value in conservative mode and by bit score then identity in
+sensitive mode. For `metric_conflict`, the alternative is the opposing
+identity-first winner. Displayed candidates in ties/metric conflicts are not
+assigned winners. The gaps compare the reported alignment with its alternative
+and can be negative; they are not confidence probabilities.
+
+The repeated `best_*` alignment statistics, per-row `assignment_mode` and packed
+`conservative_taxonomy` are omitted from compact rank tables. Mode and baseline
+are recorded in provenance. Standalone packed output retains compatibility
+aliases and full diagnostics. Full field definitions are in `?lcaPident`.
 
 Older processed tables are rebuilt from reusable raw hits after these schema
 changes. Legacy final-only conversion uses the former `support_method` to recover
@@ -307,7 +311,7 @@ biohelper's own reader. To update, omit an explicitly selected external database
 or choose a new database path; external databases are not replaced in place.
 
 Thresholds remain species 97%, genus 95%, family 87%, order 83%, class 81%,
-phylum 79%, kingdom 71%; minCov=80 filters qcovs. minSim is the species threshold,
+phylum 79%, kingdom 71%; minCov=80 filters individual qcovhsp. minSim is the species threshold,
 not an overall hit-identity filter. `pident="before"` masks each hit before LCA;
 `"after"` masks LCA ranks using the representative hit; `"no"` disables identity
 masking. Standalone lcaPident defaults to no; the wrapper defaults to before.
@@ -323,4 +327,25 @@ retained. Deterministic representative selection can also change after-mode
 masking when E-value ties have different identities. Other threshold methodology
 is preserved. `ftbl_file` and `taxonly` remain accepted for compatibility: the
 former remains unused, and the latter does not remove required statistics.
+Existing raw search results can be processed directly without rerunning BLAST:
+
+```r
+pooled <- lcaPident(
+  megablast_file = "megablast_output.csv",
+  blastn_file = "blastn_output.csv",
+  output_file = "both_sensitive.csv",
+  assignment_mode = "sensitive",
+  pident = "before",
+  taxonomy_db = "accessionTaxa.sql"
+)
+```
+
+This pools the raw hits before assignment and writes one compact 31-column table with
+separate taxonomy ranks, representative `assignment_method` and diagnostics,
+matching the workflow wrapper's layout before extra kingdom filling. Either
+named search file can also be used alone. Existing single `blast_file` calls
+keep their legacy packed-taxonomy layout; do not combine that argument with
+the named search-file arguments. Query IDs absent from both raw files cannot
+be recovered without the original query FASTA. The search files are preserved.
+
 See `?blastn_taxo_assignment` and `?lcaPident` for complete details.

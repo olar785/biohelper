@@ -46,7 +46,7 @@ test_that("every workflow method and assignment mode writes one method column", 
     for (mode in c("conservative", "sensitive")) {
       setup$assignment_mode <- mode
       result <- do.call(blastn_taxo_assignment, setup)
-      expect_equal(ncol(result), 36L)
+      expect_equal(ncol(result), 31L)
       expect_false(any(c("support_method", "qualifying_hits") %in% names(result)))
       expect_true(all(is.na(result$assignment_method) | result$assignment_method %in% c("megablast", "blastn")))
       expect_false(any(result$assignment_rule == "lca", na.rm = TRUE))

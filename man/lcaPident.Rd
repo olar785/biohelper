@@ -5,7 +5,7 @@
 \title{Assign taxonomy from BLAST hits using LCA and identity thresholds}
 \usage{
 lcaPident(
-  blast_file,
+  blast_file = NULL,
   output_file,
   ftbl_file = NULL,
   minSim = 97,
@@ -21,13 +21,16 @@ lcaPident(
   update = FALSE,
   verbose = FALSE,
   taxonomy_db = NULL,
-  assignment_mode = "conservative"
+  assignment_mode = "conservative",
+  megablast_file = NULL,
+  blastn_file = NULL
 )
 }
 \arguments{
-\item{blast_file}{Headerless 12-column BLAST TSV or CSV, in this order:
+\item{blast_file}{Single headerless 12-column BLAST TSV or CSV, in this order:
 qseqid, qlen, pident, sseqid, sgi, evalue, bitscore, staxids, sscinames,
-sblastnames, qcovs, qcovhsp. Empty successful BLAST output is accepted.}
+sblastnames, qcovs, qcovhsp. Empty successful BLAST output is accepted.
+Use this legacy input OR the named search-file arguments below.}
 
 \item{output_file}{Genuine CSV output path. Existing output is preserved
 in an archive before a validated replacement is published.}
@@ -38,7 +41,9 @@ table join is performed. The workflow wrapper retains every FASTA query.}
 \item{minSim}{Species identity threshold, default 97 percent. Does not
 filter all hits by identity. Sensitive mode always enforces rank thresholds.}
 
-\item{minCov}{Minimum qcovs (query coverage), default 80 percent.}
+\item{minCov}{Minimum individual-alignment query coverage (qcovhsp), default
+80 percent. Identity and coverage are evaluated on the same alignment segment.
+qcovs is combined query coverage for a reference and is not the filter.}
 
 \item{pident}{\code{"no"} (standalone default), \code{"before"} or \code{"after"}.
 before masks each hit's rank according to that hit's identity, then computes
@@ -77,21 +82,31 @@ taxizedb's existing NCBI.sql. Missing/inaccessible/corrupt databases fail early.
 \code{"sensitive"} resolves the first conflicting rank using the best qualifying
 hit, provided the original evidence has no known disagreement at broader
 ranks. See Assignment modes and diagnostics below.}
+
+\item{megablast_file}{Optional raw megablast output in the same 12-column
+format as blast_file. Supply this and/or blastn_file instead of blast_file
+to retain the search source and receive the wrapper's separate-rank output.}
+
+\item{blastn_file}{Optional raw blastn output. When both named search files
+are supplied, pool their raw hits BEFORE filtering and assignment, as with
+method="both" in \code{\link[=blastn_taxo_assignment]{blastn_taxo_assignment()}}. No BLAST searches are run.}
 }
 \value{
 A data.frame written as genuine CSV. Legacy columns \code{ASVs}, \code{taxonomy},
 \code{Percent_Identity}, \code{Sequence_coverage} and \code{staxid} are retained. Added numeric
-columns are \code{pident}, \code{qcovs}, \code{evalue} and \code{bitscore}, plus representative
-\code{sseqid}. Percent_Identity/Sequence_coverage alias pident/qcovs. staxid retains
+columns are \code{pident}, \code{qcovhsp}, \code{qcovs}, \code{evalue} and \code{bitscore}, plus eligible
+\code{sseqid}. Percent_Identity/Sequence_coverage retain their legacy aliases
+to pident/qcovs; qcovhsp is the actual coverage filter. staxid retains
 every TaxID attached to the representative hit. taxonomy keeps the compatible
 nine-slot semicolon format (domain, superkingdom, kingdom, phylum, class,
 order, family, genus, species); modern domain and legacy superkingdom are
 normalised to domain, with missing slots written as NA.
 
-Attribute \code{provenance} records database identity/provenance, thresholds,
+Attribute \code{provenance} records database identity/provenance, thresholds, ranking policy,
 raw/retained hit counts, feature count and resolved/unresolved unique TaxID
-counts. The wrapper records the method-specific assignment/support provenance
-in its final rank table. This function always returns the table, including
+counts. Named search-file calls additionally record input fingerprints,
+whether pooling was used and output_format="ranks". Their returned table has
+the wrapper's 31-column layout described above, instead of the legacy columns. This function always returns the table, including
 when taxonly=FALSE, preserving the historical return type.
 }
 \description{
@@ -101,7 +116,7 @@ multi-hit taxonomic consensus. No online taxonomy lookups are performed.
 }
 \details{
 Hits labelled uncultured, unidentified or environmental sample are removed,
-and qcovs must meet minCov. All TaxIDs in a merged reference hit (semicolon or
+and qcovhsp must meet minCov. All TaxIDs in a merged reference hit (semicolon or
 comma separated) contribute lineage evidence; the original implementation
 used only the first. Unresolved IDs contribute missing taxonomy, not a spurious
 conflicting name. Unique IDs and shared ancestors are queried in batches with
@@ -115,18 +130,35 @@ genus or kingdom after encountering a species disagreement. The existing
 conservative per-rank methodology, treatment of missing values and numeric
 identity thresholds are preserved.
 
-The representative is selected among qualifying hits by lowest E-value,
-highest bitscore, highest identity, highest qcovs and subject identifier, with
-a canonical row tie-breaker for remaining ties. All its statistics come from
-the same hit, independently of the multi-hit consensus. Deterministic tie-breaking
-can also affect after-mode rank masking when tied E-values have different
-identities. These alignment statistics are not LCA confidence measurements.
+The independent all-hit representative formerly shown in the main alignment
+columns is no longer used for reporting. In legacy pident="after" mode,
+the initial lowest-E-value alignment is still used for post-LCA masking;
+the final displayed alignment is selected from eligible supporting candidates.
+pident="no" retains its historical lack of assignment identity thresholds.
 
 ASVs present in the raw table but without qualifying hits are retained with
 missing assignment/statistics. A wholly empty file returns a typed zero-row
 table. ASVs absent from raw output cannot be reconstructed by this standalone
 function; the workflow wrapper adds them from its query FASTA.
 }
+\section{Search-file inputs and output}{
+
+Existing blast_file calls retain the legacy packed-taxonomy output. Using
+megablast_file and/or blastn_file writes ONE 31-column CSV with separate
+domain-to-species columns, eligible alignment statistics, assignment_method
+and all assignment diagnostics, matching the workflow wrapper's layout.
+assignment_method is the representative alignment's source, megablast or
+blastn, or NA when no eligible named alignment can be reported. Identical representative hits
+present in both searches prefer megablast. It does not identify the source
+of every hit supporting the assignment or the diagnostic best candidate.
+Both modes use pooled raw evidence, including retained_hits and candidate_taxa;
+records shared between searches are counted separately. One empty search is
+supported, as are two empty searches. Query IDs absent from both files cannot
+be reconstructed without the workflow's query FASTA. No extra kingdom filling
+is applied. Only the requested final CSV is created, apart from an archive
+when replacing existing output. Inputs and output must have different paths.
+}
+
 \section{Assignment modes and diagnostics}{
 
 Sensitive mode requires pident="before" and first masks each hit's ranks by
@@ -136,38 +168,65 @@ best-hit genus, but species remains missing because the original genus evidence
 disagreed. Missing broader ranks do not count as agreement or conflict and
 remain missing. A domain conflict is never resolved by best hit.
 
-At the assessed rank, named qualifying hits are ordered by highest bitscore,
-then highest percent identity. Coverage remains an eligibility filter and
-diagnostic; it does not resolve taxonomic ties. This avoids automatically
-preferring a short perfect alignment over a longer near-perfect alignment.
-All hits tied on these two measurements participate in the decision. If
-they name different taxa, retain LCA. Subject/TaxID ordering only makes displayed
-diagnostics reproducible; it cannot decide taxonomy. All TaxIDs in a merged
-reference participate, including when they create a tie within one reference.
+At the assessed rank, sensitive mode compares two descending rankings:
+bitscore then percent identity, and percent identity then bitscore. It resolves
+the conflict only when BOTH rankings select the same unique taxon. A tie in
+one metric can be resolved by the other. If either ranking's best scoring
+pair names different taxa, retain LCA as tied. If the rankings select different
+unique taxa, retain LCA as metric_conflict. Compare taxa, not accessions:
+different references of the same taxon can lead the two rankings. Differences
+among lower-ranked competitors do not block an agreed winner. Coverage remains
+an eligibility filter and diagnostic; it does not resolve taxonomic ties.
+Subject/TaxID ordering only makes displayed diagnostics reproducible; it cannot
+decide taxonomy. All TaxIDs in a merged reference participate, including when
+they create a tie within one reference.
 
-Added diagnostics describe the first conflict in per-hit-thresholded evidence,
-or the deepest named qualifying rank when there is no conflict. \code{assessed_rank}
-identifies that rank. \code{assignment_rule} is \code{lca_agreement} when the named,
-per-hit-thresholded evidence has no known conflict (including a single eligible
-hit), \code{lca_conflict} when a conflict remains under LCA, \code{best_hit} when sensitive
-mode resolves the first conflict, \code{tied} for different taxa tied on bitscore
-and identity, \code{unresolved} for retained records without usable named taxonomy,
-or \code{no_hits} when no records survive coverage/name screening. no_hits can occur
-after filtering even when raw hits exist; it does not itself trigger fallback. \code{conservative_taxonomy} stores the conservative nine-slot
-taxonomy string before extra kingdom filling. \code{assignment_mode} records the mode.
-\code{best_taxon}, \code{best_sseqid}, \code{best_staxid}, \code{best_pident}, \code{best_qcovs} and
-\code{best_bitscore} describe the top candidate. The matching \verb{alternative_*} fields
-describe the strongest qualifying hit naming a DIFFERENT taxon at this rank,
-rather than the next reference accession. For a tie, best_taxon is a displayed
-candidate, not an assigned winner. \code{pident_gap} and \code{bitscore_gap} are best minus
-alternative and are NA without an alternative; pident_gap may be negative.
-\code{retained_hits} counts BLAST records passing coverage/name screening BEFORE
-rank identity masking. It includes records with unresolved TaxIDs or identity
-too low for the assessed rank, and counts repeated records from the two searches
-separately. \code{candidate_taxa} counts distinct named taxa at the assessed rank
-AFTER applying that rank's identity threshold. A merged reference carrying
-several TaxIDs can supply multiple taxa while counting as one retained record.
-These gaps are diagnostic alignment differences, not confidence probabilities.
+Diagnostics describe the first conflict in per-hit-thresholded evidence, or
+the deepest named qualifying rank when none conflicts. assessed_rank identifies
+that rank. assignment_rule is lca_agreement for no named eligible conflict,
+lca_conflict for conservative LCA or an ineligible rank, metric_conflict for
+different unique winners under the two sensitive rankings, best_hit for
+sensitive resolution when both rankings agree, tied when different taxa share
+the best scoring pair in either sensitive ranking (bitscore-first in
+conservative diagnostics), unresolved when retained records lack usable
+taxonomy, or no_hits when coverage/name screening removes all records.
+
+The main pident, qcovhsp, qcovs, evalue, bitscore, sseqid and staxid describe
+ONE eligible alignment at assessed_rank, consistent with the assigned lineage.
+With identity masking enabled, it must also meet the identity threshold for
+the deepest assigned rank. Missing lineage names do not count as conflicts.
+Conservative mode chooses the lowest E-value, then highest bitscore, identity
+and individual coverage among eligible candidates. The LCA taxonomy still
+uses the eligible evidence set: this reference identity is not consensus
+confidence. Sensitive mode reports the bitscore-first eligible candidate
+consistent with its assigned lineage. For tied/metric_conflict outcomes it
+is a displayed candidate, not an assigned winner. If no eligible named
+candidate can be reported, its alignment statistics remain NA.
+
+best_taxon names that displayed candidate at assessed_rank. alternative_*
+describes a different eligible taxon: the lowest-E-value competitor in
+conservative mode, or the bitscore-first competitor in sensitive mode.
+For metric_conflict it instead identifies the opposing identity-first winner.
+alternative_pident, alternative_qcovhsp, alternative_qcovs and
+alternative_bitscore belong to the same alternative alignment. pident_gap
+and bitscore_gap are the reported candidate minus its alternative, or NA
+without an alternative. Either gap can be negative. Coverage never decides
+between taxonomic candidates tied on bit score and identity.
+
+qcovhsp is coverage of the reported individual alignment; qcovs is combined
+reference coverage across alignment segments. Neither changes the denominator
+of pident, which remains percent identity within that individual alignment.
+retained_hits counts records passing individual coverage/name screening before
+rank identity masking, including unresolved TaxIDs and repeated search records.
+candidate_taxa counts distinct eligible taxa at assessed_rank after identity
+masking. One merged reference can supply several taxa. Alignment measurements
+and score gaps are not confidence probabilities.
+
+Rank-table outputs omit duplicate best_* alignment fields, the constant
+assignment_mode column and packed conservative_taxonomy. The mode is recorded
+in provenance$parameters$assignment_mode and the same-evidence conservative
+baseline in provenance$conservative_taxonomy. Legacy packed outputs retain
+their compatibility aliases and full diagnostics.
 }
 
 \examples{
@@ -177,6 +236,14 @@ result <- lcaPident(
   taxonomy_db = "accessionTaxa.sql", pident = "before"
 )
 attr(result, "provenance")
+
+pooled <- lcaPident(
+  megablast_file = "megablast_output.csv",
+  blastn_file = "blastn_output.csv",
+  output_file = "both_sensitive.csv",
+  assignment_mode = "sensitive", pident = "before",
+  taxonomy_db = "accessionTaxa.sql"
+)
 }
 
 }

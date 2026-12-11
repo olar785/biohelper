@@ -155,7 +155,7 @@
     out[[rank]] <- .biohelper_coalesce_taxonomy_columns(df, columns)
   }
   if (keep_alignment_stats) {
-    aliases <- list(pident = c("pident", "Percent_Identity"), qcovs = c("qcovs", "Sequence_coverage"),
+    aliases <- list(pident = c("pident", "Percent_Identity"), qcovs = c("qcovs", "Sequence_coverage"), qcovhsp = "qcovhsp",
                     evalue = "evalue", bitscore = c("bitscore", "bit.score"), sseqid = c("sseqid", "subject.id"), staxid = c("staxid", "staxids"))
     for (field in names(aliases)) {
       column <- .biohelper_detect_column(df, aliases[[field]])
@@ -255,7 +255,7 @@
   selected_method <- ifelse(choose_a, a$assignment_method, b$assignment_method)
   representative_method <- ifelse(support_a, a$assignment_method, b$assignment_method)
   out <- data.frame(ASV = asvs, values, stringsAsFactors = FALSE, check.names = FALSE)
-  for (field in c("pident", "qcovs", "evalue", "bitscore", "sseqid", "staxid", names(.biohelper_assignment_diagnostic_types()))) out[[field]] <- ifelse(support_a, a[[field]], b[[field]])
+  for (field in c("pident", "qcovhsp", "qcovs", "evalue", "bitscore", "sseqid", "staxid", names(.biohelper_assignment_diagnostic_types()))) out[[field]] <- ifelse(support_a, a[[field]], b[[field]])
   out$assignment_method <- representative_method
   has_statistics <- !is.na(out$pident) | !is.na(out$qcovs) | !is.na(out$evalue)
   out$assignment_method[!has_statistics] <- selected_method[!has_statistics]

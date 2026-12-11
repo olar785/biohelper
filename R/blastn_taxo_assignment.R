@@ -34,7 +34,7 @@
 #' @param nthreads Positive integer number of BLAST threads.
 #' @param minSim Species identity threshold (percent), default 97. This is not
 #' an overall hit filter; see `pident` and [lcaPident()].
-#' @param minCov Minimum `qcovs` query coverage (percent), default 80.
+#' @param minCov Minimum individual-alignment `qcovhsp` coverage (percent), default 80.
 #' @param update Logical, default FALSE. TRUE builds/validates a fresh local
 #' taxonomy database once, before assignments, using HTTPS and a separate
 #' biohelper cache. Internal LCA calls always receive update=FALSE. No download
@@ -75,8 +75,11 @@
 #' @param assignment_mode `"conservative"` (default) retains current LCA rules.
 #' `"sensitive"` can resolve the first conflicting rank using the best qualifying
 #' hit. Broader ranks must have no known conflict in the original evidence; this
-#' choice cannot unlock finer ranks. Ranking is bitscore, then percent identity,
-#' both descending. Different taxa tied on both retain LCA. Coverage remains
+#' choice cannot unlock finer ranks. Sensitive mode compares bitscore-then-identity
+#' and identity-then-bitscore rankings, both descending, and assigns only when
+#' both select the same unique taxon. Different unique winners retain LCA with
+#' assignment_rule="metric_conflict"; a best scoring pair shared by different taxa
+#' in either ranking retains LCA as tied. Coverage remains
 #' an eligibility filter and diagnostic, and does not break taxonomic ties.
 #' With method="both", both assignment modes and diagnostics assess pooled raw
 #' evidence. Conservative retains pooled LCA; sensitive can resolve its first
@@ -142,6 +145,8 @@
 #' because zero hits cannot be distinguished from interruption. Completed empty
 #' outputs with valid checkpoints are reusable. Legacy processed files without
 #' the new representative-hit columns are reprocessed from reusable raw BLAST.
+#' Sensitive processed tables without checkpoint metadata are also rebuilt from
+#' raw hits, because their original ranking policy cannot be verified.
 #'
 #' The old filename `blastn_taxo_assingment.csv` is detected and preserved. When
 #' only a structurally valid final table exists, explicit non-fallback conservative
@@ -178,17 +183,18 @@
 #' which could hide conflicts already truncated within one method. Method-specific
 #' processed files are still retained; final diagnostics describe pooled evidence.
 #'
-#' A representative hit is ordered by lowest E-value, highest bitscore, highest
-#' identity, highest qcovs, then subject ID, with deterministic remaining ties.
-#' Between identical representative hits, megablast is preferred. These criteria
-#' select alignment statistics; coverage cannot resolve taxonomic ties in sensitive
-#' mode. Identity, coverage, E-value, bitscore, subject and TaxIDs always come from
-#' one hit. These are alignment measurements, not LCA confidence, and can differ
-#' from the best qualifying candidate at the assessed taxonomic rank.
+#' Reported alignments must be eligible at assessed_rank and consistent with
+#' the assigned lineage. Conservative mode selects the lowest E-value among
+#' eligible candidates, followed by bitscore, identity, individual coverage and
+#' subject ID. This does not determine the LCA taxonomy. Sensitive mode reports
+#' its bitscore-first eligible candidate; its statistics do not come from an
+#' unrelated lower-identity alignment. Both modes filter qcovhsp, not combined
+#' reference coverage qcovs. All main alignment measurements and source labels
+#' come from one raw alignment. See [lcaPident()] for diagnostics and exceptions.
 #'
 #' @return Invisibly returns the final data.frame and writes it as CSV, with
 #' columns in this order: `asv`, `domain`, `kingdom`, `phylum`, `class`, `order`,
-#' `family`, `genus`, `species`, `pident`, `qcovs`, `evalue`, `assignment_method`,
+#' `family`, `genus`, `species`, `pident`, `qcovhsp`, `qcovs`, `evalue`, `assignment_method`,
 #' followed by `bitscore`, `sseqid`, `staxid` and all assignment
 #' diagnostics documented in [lcaPident()]. One row per query ASV, sorted by ID;
 #' missing values are NA
@@ -207,24 +213,14 @@
 #' identity, query/hit counts, stage records, unresolved TaxID counts and assignment
 #' summaries. `parameters$assignment_mode` records the assignment mode. Diagnostics
 #' are retained in processed files and the final CSV, including resumed results.
-#' The final conservative_taxonomy is the conservative assignment on the same
-#' evidence before addExtra: pooled for both, and per-query selected-search evidence
-#' for fallback. `search_strategy` records the search method, fallback trigger,
-#' selected fallback query IDs and searched-query counts. Representative statistics
-#' come from one selected hit, recorded by assignment_method. Identical
-#' representative hits present in both searches prefer megablast. Diagnostic
-#' best_* fields can refer to a different hit/search, as rank qualification is separate from
-#' representative ranking. `output_options$addExtra` records whether extra kingdom assignment
-#' was enabled. A legacy final-only adoption records its unverified provenance in
-#' the consensus checkpoint. Legacy final-only tables recover the representative
-#' source from the former support_method column when available; unsupported method
-#' labels become NA. Old qualifying_hits and lca diagnostic labels migrate to
-#' retained_hits and lca_agreement. Schema changes rebuild processed/final stages
-#' from compatible cached raw hits without repeating their BLAST searches.
-#' Existing callers selecting rank columns by name
-#' remain compatible; callers assuming exactly nine columns must account for the
-#' appended statistics and diagnostics columns. The previous implementation documented a returned table
-#' but actually returned NULL; the function now returns its documented data.frame.
+#' The compact rank table has 31 columns. It omits duplicate best_* alignment
+#' statistics, assignment_mode and conservative_taxonomy. The mode is recorded
+#' in the provenance parameters. The consensus stage's analysis records the
+#' conservative baseline before extra kingdom filling. best_taxon, alternative_*
+#' and gaps refer to assessed_rank; a candidate displayed for tied or
+#' metric_conflict is not an assigned winner. Gaps are reported-candidate minus
+#' alternative, not confidence estimates. Legacy final-only migrations retain
+#' unknown unavailable alignment measurements as NA and remain unverified.
 #'
 #' @export
 #' @examples
@@ -313,7 +309,7 @@ blastn_taxo_assignment <- function(
   for (search in methods) .biohelper_validate_assignment_options(options[[search]])
   query_fingerprint <- .biohelper_file_fingerprint(queries)
   reference <- .biohelper_blast_db_identity(db)
-  configuration <- list(output_schema = "blast_assignment_v6", method = method, queries = query_fingerprint, database = reference,
+  configuration <- list(output_schema = "blast_assignment_v8", method = method, queries = query_fingerprint, database = reference,
     options = options[methods], parameters = parameters, versions = versions, output_options = output_options,
     taxonomy = .biohelper_file_fingerprint(.biohelper_lca_db_path(taxonomy_db), content = FALSE))
   final_metadata_file <- file.path(checkpoints, "consensus.rds")
@@ -401,7 +397,7 @@ blastn_taxo_assignment <- function(
   database <- .biohelper_prepare_lca_db(update, taxonomy_db)
   tables <- list()
   for (search in methods) {
-    signature <- list(schema = "lca_assignment_v4", raw = stages[[paste0(search, "_search")]]$output,
+    signature <- list(schema = "lca_assignment_v6", raw = stages[[paste0(search, "_search")]]$output,
       parameters = parameters, taxonomy = database[c("identity", "provenance")], versions = versions,
       raw_provenance_verified = stages[[paste0(search, "_search")]]$provenance_verified,
       raw_generation = stages[[paste0(search, "_search")]]$generation,
@@ -422,23 +418,24 @@ blastn_taxo_assignment <- function(
         if (!identical(sort(result$ASVs), raw[[search]]$query_ids)) stop("Processed table is incomplete: ASV IDs differ from raw BLAST queries.", call. = FALSE)
         result
       },
-      checkpoint_dir = checkpoints, resume = resume, overwrite = overwrite)
+      checkpoint_dir = checkpoints, resume = resume, overwrite = overwrite,
+      adopt = assignment_mode == "conservative")
     tables[[search]] <- stage$value
     stages[[paste0(search, "_taxonomy")]] <- stage$metadata
   }
-  signature <- list(schema = "blast_consensus_v6", method = method, output_options = output_options,
+  signature <- list(schema = "blast_consensus_v8", method = method, output_options = output_options,
     taxonomy = if (addExtra) database[c("identity", "schema")] else NULL, inputs = lapply(methods, function(x) stages[[paste0(x, "_taxonomy")]]$output),
     input_generations = lapply(methods, function(x) stages[[paste0(x, "_taxonomy")]]$generation),
     queries = query_fingerprint, version = versions$biohelper,
     implementation = .biohelper_implementation_hash(list(.biohelper_merge_blast_taxonomy_tables,
       .biohelper_standardise_taxonomy_columns, .biohelper_format_blastn_taxo_assignment_output,
-      .biohelper_finalize_blast_modes, .biohelper_assignment_diagnostic_types)))
+      .biohelper_finalize_blast_modes, .biohelper_alignment_sources,
+      .biohelper_compact_assignment_diagnostic_types, .biohelper_assignment_diagnostic_types)))
   stage <- .biohelper_stage("consensus", "Consensus merging", final_file, signature,
     run = function(path) {
       merged <- .biohelper_finalize_blast_modes(tables, outputs, assignment_mode, parameters, database, output_path, pool = method == "both")
       out <- .biohelper_pad_assignments(.biohelper_format_blastn_taxo_assignment_output(merged), ids)
-      missing <- is.na(out$assignment_mode)
-      out$assignment_mode[missing] <- assignment_mode
+      missing <- is.na(out$assignment_rule)
       out$assignment_rule[missing] <- "no_hits"
       out$retained_hits[missing] <- 0
       out$candidate_taxa[missing] <- 0
@@ -446,7 +443,8 @@ blastn_taxo_assignment <- function(
       readr::write_csv(out, path, na = "NA")
       list(features = nrow(out), resolution = table(rowSums(!is.na(out[, tolower(.biohelper_taxonomy_output_ranks()), drop = FALSE]))),
            assignment_methods = table(out$assignment_method, useNA = "ifany"),
-           assignment_rules = table(out$assignment_rule, useNA = "ifany"))
+           assignment_rules = table(out$assignment_rule, useNA = "ifany"),
+           conservative_taxonomy = stats::setNames(merged$conservative_taxonomy, merged$ASV))
     }, validate = function(path) .biohelper_read_assignment_csv(path, ids = ids), checkpoint_dir = checkpoints,
     resume = resume, overwrite = overwrite, adopt = FALSE)
   stages$consensus <- stage$metadata

@@ -38,7 +38,7 @@ test_that("fallback is the default and only zero raw hits trigger blastn", {
     expect_true(is.na(row("excluded")$pident))
     expect_true(is.na(row("lowid")$species))
     expect_true(is.na(row("unknown")$species))
-    expect_equal(row("unknown")$pident, 99)
+    expect_true(is.na(row("unknown")$pident))
     expect_true(is.na(row("ambiguous")$species))
     expect_identical(result$asv, sort(ids))
     expect_identical(do.call(blastn_taxo_assignment, setup), result)
@@ -225,7 +225,7 @@ test_that("both pools original raw evidence for conservative and sensitive assig
   sensitive <- do.call(blastn_taxo_assignment, setup)
   expect_equal(sensitive$genus, "Homo")
   expect_true(is.na(sensitive$species))
-  expect_identical(sensitive$conservative_taxonomy, conservative$conservative_taxonomy)
+  expect_match(readRDS(file.path(setup$output_path, "blastn_taxo_assignment_provenance.rds"))$stages$consensus$analysis$conservative_taxonomy[[1]], "Hominidae;NA;NA$")
   expect_equal(sensitive$assessed_rank, "genus")
   # Conservative after/no semantics also apply once to the combined raw evidence.
   setup$assignment_mode <- "conservative"
@@ -253,7 +253,7 @@ test_that("unverified legacy final-only results cannot stand in for fallback rou
   result <- do.call(blastn_taxo_assignment, setup)
   expect_identical(calls, "megablast")
   expect_equal(result$assignment_method, "megablast")
-  expect_equal(result$assignment_mode, "conservative")
+  expect_false("assignment_mode" %in% names(result))
 })
 
 

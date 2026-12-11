@@ -2,7 +2,7 @@ consensus_table <- function(id = "asv1", genus = "Homo", species = NA_character_
                             qcovs = 100, evalue = 1e-30, bitscore = 200, sseqid = "reference") {
   data.frame(ASVs = id, domain = "Eukaryota", kingdom = "Metazoa", phylum = "Chordata",
     class = "Mammalia", order = "Primates", family = "Hominidae", genus = genus, species = species,
-    pident = pident, qcovs = qcovs, evalue = evalue, bitscore = bitscore, sseqid = sseqid,
+    pident = pident, qcovhsp = qcovs, qcovs = qcovs, evalue = evalue, bitscore = bitscore, sseqid = sseqid,
     stringsAsFactors = FALSE)
 }
 

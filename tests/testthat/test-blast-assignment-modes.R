@@ -59,11 +59,14 @@ test_that("original broader LCA prevents cascading genus choices into species", 
   expect_equal(result$assessed_rank, "kingdom")
 })
 
-test_that("bit score ranks unequal alignments and only identity breaks score ties", {
+test_that("opposing metric winners retain LCA while a single-metric tie can resolve", {
   hits <- workflow_hits(ids = c("x", "x"), taxids = c("9", "16"), subject = c("short", "full"),
                         bitscore = c(800, 1000), identity = c(100, 99.5), coverage = c(80, 100))
   result <- mode_assign(hits)
-  expect_equal(workflow_taxonomy(result)$Species, "Homo secundus")
+  expect_true(is.na(workflow_taxonomy(result)$Species))
+  expect_equal(workflow_taxonomy(result)$Genus, "Homo")
+  expect_equal(result$assignment_rule, "metric_conflict")
+  expect_equal(result$alternative_sseqid, "short")
   expect_equal(result$best_sseqid, "full")
   expect_equal(result$pident_gap, -0.5)
   expect_equal(result$bitscore_gap, 200)
@@ -89,7 +92,7 @@ test_that("thresholds, missing lineages and merged TaxIDs are respected", {
   expect_equal(workflow_taxonomy(result)$Species, "Homo secundus")
   expect_equal(result$best_sseqid, "at_threshold")
   expect_true(is.na(result$alternative_taxon))
-  hits$qcovs <- c(100, 79.9)
+  hits$qcovhsp <- c(100, 79.9)
   result <- mode_assign(hits)
   expect_true(is.na(workflow_taxonomy(result)$Species))
   expect_equal(result$assessed_rank, "genus")
@@ -102,7 +105,7 @@ test_that("thresholds, missing lineages and merged TaxIDs are respected", {
   unknown <- mode_assign(workflow_hits(ids = c("x", "x"), taxids = c("9999999", "9"),
     bitscore = c(1000, 995), subject = c("unknown", "known")))
   expect_equal(workflow_taxonomy(unknown)$Species, "Homo sapiens")
-  expect_equal(unknown$sseqid, "unknown")
+  expect_equal(unknown$sseqid, "known")
   expect_equal(unknown$best_sseqid, "known")
   # A genuinely missing broader rank remains missing and does not block species.
   database <- mode_database()
@@ -198,10 +201,10 @@ test_that("workflow persists diagnostics and mode toggling reuses searches", {
     setup$assignment_mode <- "sensitive"
     sensitive <- do.call(blastn_taxo_assignment, setup)
     expect_equal(sensitive$species, c("Homo sapiens", NA_character_))
-    expect_equal(sensitive$assignment_mode, rep("sensitive", 2))
+    expect_false("assignment_mode" %in% names(sensitive))
     expect_equal(sensitive$assignment_rule, c("best_hit", "no_hits"))
     expect_equal(sensitive$alternative_sseqid, c("B", NA_character_))
-    expect_equal(sensitive$conservative_taxonomy[[1]], conservative$conservative_taxonomy[[1]])
+    expect_match(readRDS(file.path(setup$output_path, "blastn_taxo_assignment_provenance.rds"))$stages$consensus$analysis$conservative_taxonomy[[1]], "Homo;NA$")
     expect_equal(sensitive$bitscore_gap[[1]], 5)
     expect_identical(do.call(blastn_taxo_assignment, setup), sensitive)
     expect_identical(biohelper:::.biohelper_read_assignment_csv(
@@ -287,8 +290,8 @@ test_that("invalid modes fail early and legacy finals cannot masquerade as sensi
   )
   result <- do.call(blastn_taxo_assignment, setup)
   expect_equal(calls, 2L)
-  expect_equal(result$assignment_mode, "sensitive")
-  expect_equal(result$best_staxid, "9")
+  expect_false("assignment_mode" %in% names(result))
+  expect_equal(result$staxid, "9")
 })
 
 test_that("normalisation preserves diagnostics and never looks up their taxon labels", {
@@ -339,7 +342,7 @@ test_that("outdated processed tables are rebuilt from retained raw evidence", {
 })
 
 
-test_that("assignment method identifies the representative when the best candidate differs", {
+test_that("assignment method identifies the eligible candidate rather than an unrelated hit", {
   setup <- workflow_setup(ids = "asv1")
   setup$taxonomy_db <- mode_database()
   setup$assignment_mode <- "sensitive"
@@ -356,9 +359,9 @@ test_that("assignment method identifies the representative when the best candida
   )
   result <- do.call(blastn_taxo_assignment, setup)
   expect_equal(result$species, "Homo sapiens")
-  expect_equal(result$best_sseqid, "A")
-  expect_equal(result$sseqid, "unknown")
-  expect_equal(result$assignment_method, "megablast")
+  expect_false("best_sseqid" %in% names(result))
+  expect_equal(result$sseqid, "A")
+  expect_equal(result$assignment_method, "blastn")
   expect_false("support_method" %in% names(result))
 })
 
@@ -382,7 +385,7 @@ test_that("coverage differences cannot resolve tied species in either search con
     expect_true(is.na(result$species))
     expect_equal(result$genus, "Homo")
     expect_equal(result$assignment_rule, "tied")
-    expect_equal(result$best_qcovs, 80)
+    expect_equal(result$qcovhsp, 80)
     expect_equal(result$alternative_qcovs, 100)
   }
   # Repeated records of the same taxon keep reproducible diagnostics even when
@@ -392,4 +395,148 @@ test_that("coverage differences cannot resolve tied species in either search con
   a <- mode_assign(hits, database = setup$taxonomy_db)
   b <- mode_assign(hits[3:1, ], database = setup$taxonomy_db)
   expect_identical(a, b)
+})
+
+
+test_that("metric conflicts show the actual opposing identity-first winner", {
+  database <- mode_database()
+  hits <- workflow_hits(ids = rep("x", 3), taxids = c("9", "16", "17"),
+    identity = c(98, 98.5, 99), bitscore = c(1000, 995, 990), subject = c("score", "runner_up", "identity"))
+  result <- mode_assign(hits, database = database)
+  expect_equal(result$assignment_rule, "metric_conflict")
+  expect_true(is.na(workflow_taxonomy(result)$Species))
+  expect_equal(result$best_taxon, "Homo sapiens")
+  expect_equal(result$alternative_taxon, "Homo tertius")
+  expect_equal(result$alternative_sseqid, "identity")
+  expect_equal(result$pident_gap, -1)
+  expect_equal(result$bitscore_gap, 10)
+  expect_equal(result$candidate_taxa, 3)
+  for (indexes in list(3:1, c(2, 1, 3))) {
+    expect_identical(mode_assign(hits[indexes, ], database = database), result)
+  }
+  conservative <- mode_assign(hits, "conservative", database)
+  expect_equal(conservative$assignment_rule, "lca_conflict")
+  expect_equal(conservative$alternative_sseqid, "runner_up")
+  expect_equal(conservative$bitscore_gap, 5)
+})
+
+test_that("agreement compares taxa across references and ignores weaker ordering", {
+  database <- mode_database()
+  same_taxon <- workflow_hits(ids = rep("x", 3), taxids = c("9", "9", "16"),
+    identity = c(99.9, 99, 99.5), bitscore = c(800, 1000, 900),
+    subject = c("identity_leader", "score_leader", "competitor"))
+  result <- mode_assign(same_taxon, database = database)
+  expect_equal(result$assignment_rule, "best_hit")
+  expect_equal(workflow_taxonomy(result)$Species, "Homo sapiens")
+  expect_equal(result$best_sseqid, "score_leader")
+  expect_equal(result$pident_gap, -0.5)
+  expect_identical(mode_assign(same_taxon[3:1, ], database = database), result)
+
+  weaker <- workflow_hits(ids = rep("x", 3), taxids = c("9", "16", "17"),
+    identity = c(100, 99.5, 99), bitscore = c(1000, 800, 900))
+  result <- mode_assign(weaker, database = database)
+  expect_equal(result$assignment_rule, "best_hit")
+  expect_equal(workflow_taxonomy(result)$Species, "Homo sapiens")
+  expect_equal(result$alternative_taxon, "Homo tertius")
+
+  for (identity in list(c(99, 99), c(99, 98))) {
+    hits <- workflow_hits(ids = c("x", "x"), taxids = c("9", "16"),
+      identity = identity, bitscore = if (identity[1] == identity[2]) c(1000, 990) else c(1000, 1000))
+    expect_equal(mode_assign(hits, database = database)$assignment_rule, "best_hit")
+  }
+})
+
+test_that("a tie in either complete ranking vetoes sensitive assignment", {
+  database <- mode_database()
+  hits <- workflow_hits(ids = rep("x", 3), taxids = c("9", "16", "17"),
+    identity = c(98, 99, 99), bitscore = c(1000, 990, 990))
+  result <- mode_assign(hits, database = database)
+  expect_equal(result$assignment_rule, "tied")
+  expect_true(is.na(workflow_taxonomy(result)$Species))
+  expect_equal(result$conservative_taxonomy, mode_assign(hits, "conservative", database)$taxonomy)
+  expect_identical(mode_assign(hits[3:1, ], database = database), result)
+})
+
+test_that("metric disagreement is assessed at the first conflict without cascading", {
+  hits <- workflow_hits(ids = c("x", "x"), taxids = c("9", "11"),
+    identity = c(99, 98), bitscore = c(990, 1000))
+  result <- mode_assign(hits)
+  expect_equal(result$assessed_rank, "genus")
+  expect_equal(result$assignment_rule, "metric_conflict")
+  tax <- workflow_taxonomy(result)
+  expect_equal(tax$Family, "Hominidae")
+  expect_true(is.na(tax$Genus))
+  expect_true(is.na(tax$Species))
+  hits$pident <- c(99, 96.9)
+  hits$staxids <- c("9", "16")
+  result <- mode_assign(hits)
+  expect_equal(result$assignment_rule, "lca_agreement")
+  expect_equal(workflow_taxonomy(result)$Species, "Homo sapiens")
+})
+
+test_that("workflow and direct pooling agree on metric conflicts and reuse searches", {
+  setup <- workflow_setup(ids = "asv1")
+  setup$taxonomy_db <- mode_database()
+  setup$assignment_mode <- "sensitive"
+  setup$addExtra <- FALSE
+  calls <- character()
+  testthat::local_mocked_bindings(
+    .biohelper_blast_executable = function(path) list(path = path, version = "mock BLAST"),
+    .biohelper_run_assignment_search = function(executable, queries, db, task, options, nthreads, output, log) {
+      calls <<- c(calls, task)
+      workflow_write_hits(workflow_hits(taxids = if (task == "megablast") "9" else "16",
+        identity = if (task == "megablast") 98 else 99,
+        bitscore = if (task == "megablast") 1000 else 990, subject = task), output)
+    }
+  )
+  workflow <- do.call(blastn_taxo_assignment, setup)
+  expect_equal(workflow$assignment_rule, "metric_conflict")
+  expect_true(is.na(workflow$species))
+  direct <- lcaPident(megablast_file = file.path(setup$output_path,"megablast_output.csv"),
+    blastn_file = file.path(setup$output_path,"blastn_output.csv"), output_file = tempfile(),
+    taxonomy_db = setup$taxonomy_db, pident = "before", assignment_mode = "sensitive")
+  attr(direct,"provenance") <- NULL
+  expect_identical(direct, workflow)
+  # Simulate an old ranking policy in taxonomy-stage signatures: only those
+  # stages and the dependent consensus must rebuild; raw searches are reused.
+  for (method in c("megablast", "blastn")) {
+    path <- file.path(setup$output_path,".biohelper/stages",paste0(method,"_taxonomy.rds"))
+    record <- readRDS(path)
+    record$signature$schema <- "lca_assignment_v4"
+    record$key <- biohelper:::.biohelper_object_hash(record$signature)
+    saveRDS(record,path)
+  }
+  expect_identical(do.call(blastn_taxo_assignment, setup), workflow)
+  expect_identical(calls, c("megablast","blastn"))
+})
+
+
+test_that("sensitive legacy processed files cannot bypass the agreement rule", {
+  setup <- workflow_setup(ids = "asv1")
+  setup$method <- "megablast"
+  setup$taxonomy_db <- mode_database()
+  setup$assignment_mode <- "sensitive"
+  setup$addExtra <- FALSE
+  calls <- 0L
+  testthat::local_mocked_bindings(
+    .biohelper_blast_executable = function(path) list(path = path, version = "mock BLAST"),
+    .biohelper_run_assignment_search = function(executable, queries, db, task, options, nthreads, output, log) {
+      calls <<- calls + 1L
+      workflow_write_hits(workflow_hits(ids = c("asv1", "asv1"), taxids = c("9", "16"),
+        identity = c(98, 99), bitscore = c(1000, 990), subject = c("score", "identity")), output)
+    }
+  )
+  expected <- do.call(blastn_taxo_assignment, setup)
+  path <- file.path(setup$output_path,"megablast_output_processed.csv")
+  old <- biohelper:::.biohelper_read_assignment_csv(path, processed = TRUE)
+  old$taxonomy <- mode_assign(workflow_hits(), database = setup$taxonomy_db)$taxonomy
+  old$assignment_rule <- "best_hit"
+  readr::write_csv(old,path)
+  unlink(file.path(setup$output_path,".biohelper/stages/megablast_taxonomy.rds"))
+  rebuilt <- do.call(blastn_taxo_assignment, setup)
+  expect_identical(rebuilt,expected)
+  expect_equal(rebuilt$assignment_rule,"metric_conflict")
+  expect_true(is.na(rebuilt$species))
+  expect_equal(calls,1L)
+  expect_equal(biohelper:::.biohelper_read_assignment_csv(path,processed=TRUE)$assignment_rule,"metric_conflict")
 })

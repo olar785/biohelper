@@ -4,12 +4,41 @@
   c(assignment_mode = "character", conservative_taxonomy = "character",
     assessed_rank = "character", assignment_rule = "character",
     best_taxon = "character", best_sseqid = "character", best_staxid = "character",
-    best_pident = "double", best_qcovs = "double", best_bitscore = "double",
+    best_pident = "double", best_qcovhsp = "double", best_qcovs = "double", best_bitscore = "double",
     alternative_taxon = "character", alternative_sseqid = "character",
     alternative_staxid = "character", alternative_pident = "double",
-    alternative_qcovs = "double", alternative_bitscore = "double",
+    alternative_qcovhsp = "double", alternative_qcovs = "double", alternative_bitscore = "double",
     pident_gap = "double", bitscore_gap = "double",
     retained_hits = "double", candidate_taxa = "double")
+}
+
+.biohelper_compact_assignment_diagnostic_types <- function() {
+  fields <- .biohelper_assignment_diagnostic_types()
+  fields[!names(fields) %in% c("assignment_mode", "conservative_taxonomy",
+    "best_sseqid", "best_staxid", "best_pident", "best_qcovhsp", "best_qcovs", "best_bitscore")]
+}
+
+.biohelper_alignment_sources <- function(reported, raw_tables) {
+  # Match the reported RAW alignment, not a method-specific summary: pooling
+  # can change the assessed rank and therefore the eligible representative.
+  key <- function(x, raw = FALSE) {
+    fields <- if (raw) c("qseqid", "sseqid", "staxids") else c("ASVs", "sseqid", "staxid")
+    values <- lapply(fields, function(field) as.character(x[[field]]))
+    for (field in c("pident", "qcovhsp", "qcovs", "evalue", "bitscore")) {
+      values[[length(values) + 1L]] <- sprintf("%.17g", as.numeric(x[[field]]))
+    }
+    do.call(paste, c(values, sep = "\034"))
+  }
+  source <- rep(NA_character_, nrow(reported))
+  reported_key <- key(reported)
+  for (method in intersect(c("megablast", "blastn"), names(raw_tables))) {
+    found <- !is.na(match(reported_key, key(raw_tables[[method]], raw = TRUE)))
+    source[is.na(source) & found & !is.na(reported$sseqid)] <- method
+  }
+  if (any(!is.na(reported$pident) & is.na(source))) {
+    stop("Reported alignment could not be traced to its raw BLAST search.", call. = FALSE)
+  }
+  source
 }
 
 .biohelper_empty_assignment_diagnostics <- function(n) {
@@ -33,13 +62,15 @@
   paste(ifelse(is.na(assignment), "NA", assignment), collapse = ";")
 }
 
-.biohelper_sensitive_order <- function(hits) {
+.biohelper_sensitive_order <- function(hits, identity_first = FALSE) {
   # Accessions/canonical rows make the display reproducible, but do not resolve
   # a taxonomic tie. The decision explicitly checks all tied scoring tuples.
   canonical <- vapply(seq_len(nrow(hits)), function(i) {
     paste(as.character(hits[i, sort(names(hits)), drop = TRUE]), collapse = "\034")
   }, character(1))
-  order(-hits$bitscore, -hits$pident, hits$sseqid,
+  primary <- if (identity_first) -hits$pident else -hits$bitscore
+  secondary <- if (identity_first) -hits$bitscore else -hits$pident
+  order(primary, secondary, hits$sseqid,
         hits$staxid, hits$taxon, canonical, method = "radix")
 }
 
@@ -80,12 +111,29 @@
     hits <- group[evidence_hit[eligible], , drop = FALSE]
     hits$staxid <- evidence_id[eligible]
     hits$taxon <- masked[eligible, rank]
-    hits <- hits[.biohelper_sensitive_order(hits), , drop = FALSE]
+    hit_order <- .biohelper_sensitive_order(hits)
+    hit_evidence_rows <- which(eligible)[hit_order]
+    hits <- hits[hit_order, , drop = FALSE]
     top <- hits[1L, , drop = FALSE]
     diagnostic$candidate_taxa <- length(unique(hits$taxon))
     tied <- hits$bitscore == top$bitscore & hits$pident == top$pident
     ambiguous <- length(unique(hits$taxon[tied])) > 1L
+    resolvable <- mode == "sensitive" && rank %in% names(thresholds)
+    identity_ambiguous <- ambiguous
+    agreement <- !ambiguous
+    identity_top <- top
+    if (resolvable && length(conflict)) {
+      identity_top <- hits[.biohelper_sensitive_order(hits, identity_first = TRUE)[[1L]], , drop = FALSE]
+      identity_tied <- hits$pident == identity_top$pident & hits$bitscore == identity_top$bitscore
+      identity_ambiguous <- length(unique(hits$taxon[identity_tied])) > 1L
+      agreement <- !ambiguous && !identity_ambiguous && top$taxon[[1L]] == identity_top$taxon[[1L]]
+    }
     alternative <- hits[hits$taxon != top$taxon, , drop = FALSE]
+    if (resolvable && length(conflict) && !ambiguous && !identity_ambiguous && !agreement) {
+      # Show the actual opposing identity-first candidate, even if another
+      # competing taxon ranks second by bit score.
+      alternative <- identity_top
+    }
     for (prefix in c("best", "alternative")) {
       hit <- if (prefix == "best") top else alternative
       if (!nrow(hit)) next
@@ -97,14 +145,58 @@
       diagnostic$pident_gap <- top$pident[[1L]] - alternative$pident[[1L]]
       diagnostic$bitscore_gap <- top$bitscore[[1L]] - alternative$bitscore[[1L]]
     }
-    diagnostic$assignment_rule <- if (!length(conflict)) "lca_agreement" else if (ambiguous) "tied" else if (mode == "sensitive" && rank %in% names(thresholds)) "best_hit" else "lca_conflict"
-    if (mode == "sensitive" && length(conflict) && !ambiguous && rank %in% names(thresholds)) {
+    diagnostic$assignment_rule <- if (!length(conflict)) "lca_agreement" else if (ambiguous || (resolvable && identity_ambiguous)) "tied" else if (resolvable && !agreement) "metric_conflict" else if (resolvable) "best_hit" else "lca_conflict"
+    if (resolvable && length(conflict) && agreement) {
       # Only the first conflict is resolved. All finer ranks remain cleared by
       # the ORIGINAL LCA, even if they agree with this chosen hit's lineage.
       assignment[[rank]] <- top$taxon[[1L]]
     }
   }
-  list(assignment = assignment, diagnostics = diagnostic)
+  reported_hit <- NA_integer_
+  if (!is.na(assess)) {
+    # Report only a rank-eligible candidate consistent with the actual output
+    # lineage. Conservative taxonomy is still determined by all LCA evidence.
+    allowed <- rep(TRUE, nrow(hits))
+    assigned <- which(!is.na(assignment) & assignment != "NA" & nzchar(assignment))
+    for (j in assigned) {
+      names_at_rank <- evidence[hit_evidence_rows, j]
+      allowed <- allowed & (is.na(names_at_rank) | names_at_rank == assignment[[j]])
+    }
+    if (length(assigned) && pident != "no") {
+      deepest <- ranks[[max(assigned)]]
+      if (deepest %in% names(thresholds)) allowed <- allowed & hits$pident >= thresholds[[deepest]]
+    }
+    allowed[is.na(allowed)] <- FALSE
+    eligible_rows <- which(allowed)
+    if (length(eligible_rows)) {
+      chosen <- if (mode == "conservative") {
+        eligible_rows[.biohelper_representative_order(hits[eligible_rows, , drop = FALSE])[[1L]]]
+      } else eligible_rows[[1L]]
+      top <- hits[chosen, , drop = FALSE]
+      reported_hit <- evidence_hit[hit_evidence_rows[[chosen]]]
+      alternative <- hits[hits$taxon != top$taxon, , drop = FALSE]
+      if (nrow(alternative) && mode == "conservative") {
+        alternative <- alternative[.biohelper_representative_order(alternative), , drop = FALSE]
+      }
+      if (diagnostic$assignment_rule == "metric_conflict" && identity_top$taxon[[1L]] != top$taxon[[1L]]) {
+        alternative <- identity_top
+      }
+      for (prefix in c("best", "alternative")) {
+        hit <- if (prefix == "best") top else alternative
+        for (field in c("taxon", "sseqid", "staxid", "pident", "qcovhsp", "qcovs", "bitscore")) {
+          value <- if (nrow(hit)) hit[[field]][[1L]] else if (field %in% c("pident", "qcovhsp", "qcovs", "bitscore")) NA_real_ else NA_character_
+          diagnostic[[paste0(prefix, "_", field)]] <- value
+        }
+      }
+      diagnostic$pident_gap <- if (nrow(alternative)) top$pident[[1L]] - alternative$pident[[1L]] else NA_real_
+      diagnostic$bitscore_gap <- if (nrow(alternative)) top$bitscore[[1L]] - alternative$bitscore[[1L]] else NA_real_
+    } else {
+      for (field in grep("^(best_|alternative_)|_gap$", names(diagnostic), value = TRUE)) {
+        diagnostic[[field]][] <- NA
+      }
+    }
+  }
+  list(assignment = assignment, diagnostics = diagnostic, reported_hit = reported_hit)
 }
 
 # Fallback routes disjoint query sets to the two searches. Explicit both pools
@@ -134,19 +226,8 @@
   out[, .biohelper_taxonomy_output_ranks()] <- taxonomy[index, .biohelper_taxonomy_output_ranks(), drop = FALSE]
   # Assignment method and alignment fields describe the same representative
   # hit. Best/alternative candidate diagnostics can refer to different hits.
-  for (field in c("pident", "qcovs", "evalue", "bitscore", "sseqid", "staxid")) out[[field]] <- pooled[[field]][index]
-  table_rows <- lapply(tables, function(x) match(out$ASV, x$ASVs))
-  for (i in seq_len(nrow(out))) {
-    source <- names(tables)[vapply(names(tables), function(search) {
-      x <- tables[[search]]
-      j <- table_rows[[search]][[i]]
-      !is.na(j) && !is.na(out$sseqid[[i]]) && identical(x$sseqid[[j]], out$sseqid[[i]]) &&
-        identical(x$bitscore[[j]], out$bitscore[[i]]) && identical(x$pident[[j]], out$pident[[i]]) &&
-        identical(x$qcovs[[j]], out$qcovs[[i]]) && identical(x$evalue[[j]], out$evalue[[i]]) &&
-        identical(x$staxid[[j]], out$staxid[[i]])
-    }, logical(1))]
-    out$assignment_method[[i]] <- if (length(source)) source[[1L]] else NA_character_
-  }
+  for (field in c("pident", "qcovhsp", "qcovs", "evalue", "bitscore", "sseqid", "staxid")) out[[field]] <- pooled[[field]][index]
+  out$assignment_method <- .biohelper_alignment_sources(pooled, method_hits)[index]
   for (field in names(.biohelper_assignment_diagnostic_types())) out[[field]] <- pooled[[field]][index]
   out
 }

@@ -1,6 +1,6 @@
 .biohelper_blast_stats_columns <- function() {
-  c("pident", "qcovs", "evalue", "assignment_method",
-    "bitscore", "sseqid", "staxid", names(.biohelper_assignment_diagnostic_types()))
+  c("pident", "qcovhsp", "qcovs", "evalue", "assignment_method",
+    "bitscore", "sseqid", "staxid", names(.biohelper_compact_assignment_diagnostic_types()))
 }
 
 .biohelper_blast_raw_columns <- function() {
@@ -33,7 +33,7 @@
   canonical <- vapply(seq_len(nrow(x)), function(i) paste(as.character(x[i, sort(names(x)), drop = TRUE]), collapse = "\034"), character(1))
   method_order <- if (is.null(method)) rep(0L, nrow(x)) else match(method, c("megablast", "blastn"))
   order(number("evalue"), number("bitscore", TRUE), number("pident", TRUE),
-        number("qcovs", TRUE), subject_missing, subject, method_order, canonical, na.last = TRUE, method = "radix")
+        number(if ("qcovhsp" %in% names(x)) "qcovhsp" else "qcovs", TRUE), subject_missing, subject, method_order, canonical, na.last = TRUE, method = "radix")
 }
 
 .biohelper_file_fingerprint <- function(path, content = TRUE) {
@@ -209,17 +209,17 @@
   # as.data.frame drops readr's parsing-problem attribute; inspect it first.
   if (nrow(readr::problems(parsed))) stop("Malformed assignment CSV.", call. = FALSE)
   x <- as.data.frame(parsed)
-  required <- if (processed) c("ASVs", "taxonomy", "pident", "qcovs", "evalue", "bitscore", "sseqid") else c("asv", tolower(.biohelper_taxonomy_output_ranks()), .biohelper_blast_stats_columns())
+  required <- if (processed) c("ASVs", "taxonomy", "pident", "qcovhsp", "qcovs", "evalue", "bitscore", "sseqid") else c("asv", tolower(.biohelper_taxonomy_output_ranks()), .biohelper_blast_stats_columns())
   if (!all(required %in% names(x))) stop("Assignment CSV has missing or outdated columns.", call. = FALSE)
   if (!processed && !identical(names(x), required)) stop("Final assignment CSV has unexpected columns or column order.", call. = FALSE)
   id_column <- if (processed) "ASVs" else "asv"
   if (anyNA(x[[id_column]]) || any(!nzchar(x[[id_column]])) || anyDuplicated(x[[id_column]])) stop("Assignment CSV has missing or duplicate ASV identifiers.", call. = FALSE)
   if (!is.null(ids) && any(!x[[id_column]] %in% ids)) stop("Assignment CSV contains ASVs absent from the query FASTA.", call. = FALSE)
   if (!processed && !is.null(ids) && !identical(sort(x$asv), sort(ids))) stop("Final assignment CSV does not contain every query ASV.", call. = FALSE)
-  for (field in intersect(c("pident", "qcovs", "evalue", "bitscore"), names(x))) {
+  for (field in intersect(c("pident", "qcovhsp", "qcovs", "evalue", "bitscore"), names(x))) {
     value <- suppressWarnings(as.numeric(x[[field]]))
     if (any(!is.na(x[[field]]) & (!is.finite(value) | value < 0)) ||
-        (field %in% c("pident", "qcovs") && any(value > 100, na.rm = TRUE))) stop("Invalid assignment statistics in ", field, call. = FALSE)
+        (field %in% c("pident", "qcovhsp", "qcovs") && any(value > 100, na.rm = TRUE))) stop("Invalid assignment statistics in ", field, call. = FALSE)
     x[[field]] <- value
   }
   diagnostic_types <- .biohelper_assignment_diagnostic_types()
@@ -227,7 +227,7 @@
     value <- suppressWarnings(as.numeric(x[[field]]))
     if (any(!is.na(x[[field]]) & !is.finite(value)) ||
         (!field %in% c("pident_gap", "bitscore_gap") && any(value < 0, na.rm = TRUE)) ||
-        (field %in% c("best_pident", "alternative_pident", "best_qcovs", "alternative_qcovs") && any(value > 100, na.rm = TRUE))) {
+        (field %in% c("best_pident", "alternative_pident", "best_qcovhsp", "alternative_qcovhsp", "best_qcovs", "alternative_qcovs") && any(value > 100, na.rm = TRUE))) {
       stop("Invalid assignment diagnostics in ", field, call. = FALSE)
     }
     x[[field]] <- value
@@ -236,7 +236,7 @@
     stop("assignment_method must be megablast, blastn or NA.", call. = FALSE)
   }
   if ("assignment_rule" %in% names(x) && any(!is.na(x$assignment_rule) &
-      !x$assignment_rule %in% c("lca_agreement", "lca_conflict", "best_hit", "tied", "unresolved", "no_hits"))) {
+      !x$assignment_rule %in% c("lca_agreement", "lca_conflict", "metric_conflict", "best_hit", "tied", "unresolved", "no_hits"))) {
     stop("Invalid or outdated assignment_rule in assignment table.", call. = FALSE)
   }
   if ("assignment_mode" %in% names(x) && any(!is.na(x$assignment_mode) & !x$assignment_mode %in% c("conservative", "sensitive"))) {
