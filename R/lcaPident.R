@@ -13,12 +13,15 @@
 #' @param ftbl_file Retained for compatibility; currently unused. No feature
 #' table join is performed. The workflow wrapper retains every FASTA query.
 #' @param minSim Species identity threshold, default 97 percent. Does not
-#' filter all hits by identity. It is used only with pident=before/after.
+#' filter all hits by identity. Sensitive mode always enforces rank thresholds.
 #' @param minCov Minimum qcovs (query coverage), default 80 percent.
 #' @param pident `"no"` (standalone default), `"before"` or `"after"`.
 #' before masks each hit's rank according to that hit's identity, then computes
 #' LCA. after computes LCA, then masks ranks using the representative hit's
-#' identity. no applies no identity thresholds. The wrapper's default is before.
+#' identity. no applies no identity thresholds to conservative assignments.
+#' The wrapper's default is before. Sensitive mode requires pident="before";
+#' explicitly supply this for standalone sensitive calls because its default is no.
+#' Using after/no with sensitive mode raises an informative error.
 #' @param pgenus Genus identity threshold, default 95 percent.
 #' @param pfamily Family identity threshold, default 87 percent.
 #' @param porder Order identity threshold, default 83 percent.
@@ -35,6 +38,52 @@
 #' taxonomizr names/nodes schemas. NULL uses an existing biohelper cache, otherwise
 #' taxizedb's existing NCBI.sql. Missing/inaccessible/corrupt databases fail early.
 #'
+#' @param assignment_mode `"conservative"` (default) retains multi-hit LCA.
+#' `"sensitive"` resolves the first conflicting rank using the best qualifying
+#' hit, provided the original evidence has no known disagreement at broader
+#' ranks. See Assignment modes and diagnostics below.
+#'
+#' @section Assignment modes and diagnostics:
+#' Sensitive mode requires pident="before" and first masks each hit's ranks by
+#' the existing identity thresholds. It retains the original LCA, then can resolve only its
+#' first conflict from kingdom through species. A genus conflict can yield a
+#' best-hit genus, but species remains missing because the original genus evidence
+#' disagreed. Missing broader ranks do not count as agreement or conflict and
+#' remain missing. A domain conflict is never resolved by best hit.
+#'
+#' At the assessed rank, named qualifying hits are ordered by highest bitscore,
+#' then highest percent identity. Coverage remains an eligibility filter and
+#' diagnostic; it does not resolve taxonomic ties. This avoids automatically
+#' preferring a short perfect alignment over a longer near-perfect alignment.
+#' All hits tied on these two measurements participate in the decision. If
+#' they name different taxa, retain LCA. Subject/TaxID ordering only makes displayed
+#' diagnostics reproducible; it cannot decide taxonomy. All TaxIDs in a merged
+#' reference participate, including when they create a tie within one reference.
+#'
+#' Added diagnostics describe the first conflict in per-hit-thresholded evidence,
+#' or the deepest named qualifying rank when there is no conflict. `assessed_rank`
+#' identifies that rank. `assignment_rule` is `lca_agreement` when the named,
+#' per-hit-thresholded evidence has no known conflict (including a single eligible
+#' hit), `lca_conflict` when a conflict remains under LCA, `best_hit` when sensitive
+#' mode resolves the first conflict, `tied` for different taxa tied on bitscore
+#' and identity, `unresolved` for retained records without usable named taxonomy,
+#' or `no_hits` when no records survive coverage/name screening. no_hits can occur
+#' after filtering even when raw hits exist; it does not itself trigger fallback. `conservative_taxonomy` stores the conservative nine-slot
+#' taxonomy string before extra kingdom filling. `assignment_mode` records the mode.
+#' `best_taxon`, `best_sseqid`, `best_staxid`, `best_pident`, `best_qcovs` and
+#' `best_bitscore` describe the top candidate. The matching `alternative_*` fields
+#' describe the strongest qualifying hit naming a DIFFERENT taxon at this rank,
+#' rather than the next reference accession. For a tie, best_taxon is a displayed
+#' candidate, not an assigned winner. `pident_gap` and `bitscore_gap` are best minus
+#' alternative and are NA without an alternative; pident_gap may be negative.
+#' `retained_hits` counts BLAST records passing coverage/name screening BEFORE
+#' rank identity masking. It includes records with unresolved TaxIDs or identity
+#' too low for the assessed rank, and counts repeated records from the two searches
+#' separately. `candidate_taxa` counts distinct named taxa at the assessed rank
+#' AFTER applying that rank's identity threshold. A merged reference carrying
+#' several TaxIDs can supply multiple taxa while counting as one retained record.
+#' These gaps are diagnostic alignment differences, not confidence probabilities.
+#'
 #' @details
 #' Hits labelled uncultured, unidentified or environmental sample are removed,
 #' and qcovs must meet minCov. All TaxIDs in a merged reference hit (semicolon or
@@ -48,8 +97,8 @@
 #' until the first disagreement and clearing that rank and all finer ranks.
 #' This corrects the former fine-to-broad loop, which could retain a conflicting
 #' genus or kingdom after encountering a species disagreement. The existing
-#' per-rank threshold methodology, treatment of missing rank values and numeric
-#' defaults are otherwise preserved.
+#' conservative per-rank methodology, treatment of missing values and numeric
+#' identity thresholds are preserved.
 #'
 #' The representative is selected among qualifying hits by lowest E-value,
 #' highest bitscore, highest identity, highest qcovs and subject identifier, with
@@ -73,7 +122,7 @@
 #' normalised to domain, with missing slots written as NA.
 #'
 #' Attribute `provenance` records database identity/provenance, thresholds,
-#' raw/qualifying hit counts, feature count and resolved/unresolved unique TaxID
+#' raw/retained hit counts, feature count and resolved/unresolved unique TaxID
 #' counts. The wrapper records the method-specific assignment/support provenance
 #' in its final rank table. This function always returns the table, including
 #' when taxonly=FALSE, preserving the historical return type.
@@ -95,9 +144,13 @@ lcaPident <- function(
     pgenus = 95, pfamily = 87, porder = 83,
     pclass = 81, pphylum = 79, pkingdom = 71,
     taxonly = TRUE, update = FALSE, verbose = FALSE,
-    taxonomy_db = NULL
+    taxonomy_db = NULL, assignment_mode = "conservative"
 ) {
+  assignment_mode <- match.arg(assignment_mode, c("conservative", "sensitive"))
   pident <- match.arg(pident, c("before", "after", "no"))
+  if (assignment_mode == "sensitive" && pident != "before") {
+    stop('Sensitive mode requires pident = "before" so every candidate meets its rank identity threshold.', call. = FALSE)
+  }
   for (path in list(blast_file, output_file)) if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path)) stop("blast_file and output_file must be single file paths.", call. = FALSE)
   if (!is.logical(verbose) || length(verbose) != 1L || is.na(verbose)) stop("verbose must be TRUE or FALSE.", call. = FALSE)
   thresholds <- c(kingdom = pkingdom, phylum = pphylum, class = pclass,
@@ -128,6 +181,11 @@ lcaPident <- function(
     evalue = rep(NA_real_, length(query_ids)), bitscore = rep(NA_real_, length(query_ids)),
     sseqid = rep(NA_character_, length(query_ids)), staxid = rep(NA_character_, length(query_ids)),
     stringsAsFactors = FALSE)
+  result <- cbind(result, .biohelper_empty_assignment_diagnostics(length(query_ids)))
+  result$assignment_mode <- rep(assignment_mode, length(query_ids))
+  result$assignment_rule <- rep("no_hits", length(query_ids))
+  result$retained_hits <- rep(0, length(query_ids))
+  result$candidate_taxa <- rep(0, length(query_ids))
   grouped <- split(seq_len(nrow(filtered)), filtered$qseqid)
   for (query in names(grouped)) {
     indexes <- grouped[[query]]
@@ -136,38 +194,26 @@ lcaPident <- function(
     row <- match(query, query_ids)
     for (column in c("pident", "qcovs", "evalue", "bitscore", "sseqid")) result[[column]][[row]] <- best[[column]][[1L]]
     result$staxid[[row]] <- best$staxids[[1L]]
-    evidence <- lapply(seq_along(indexes), function(i) {
-      id <- taxids[[indexes[[i]]]]
-      if (!length(id)) return(matrix(NA_character_, 1L, length(ranks), dimnames = list(NULL, ranks)))
-      lineages <- lookup$taxonomy[id, ranks, drop = FALSE]
-      if (pident == "before") {
-        for (rank in names(thresholds)) if (group$pident[[i]] < thresholds[[rank]]) lineages[, rank] <- NA_character_
-      }
-      lineages
+    evidence_ids <- lapply(indexes, function(i) {
+      id <- taxids[[i]]
+      if (length(id)) id else NA_character_
     })
-    evidence <- do.call(rbind, evidence)
-    assignment <- stats::setNames(rep(NA_character_, length(ranks)), ranks)
-    # Check broad to narrow: a finer disagreement must never conceal a broader
-    # conflict. Missing/unresolved lineages do not invent a conflicting name.
-    for (rank in ranks) {
-      values <- unique(evidence[, rank])
-      values <- values[!is.na(values) & nzchar(values) & values != "NA"]
-      if (length(values) > 1L) break
-      if (length(values) == 1L) assignment[[rank]] <- values[[1L]]
-    }
-    if (pident == "after") {
-      for (rank in names(thresholds)) if (best$pident[[1L]] < thresholds[[rank]]) assignment[[rank]] <- NA_character_
-    }
-    result$taxonomy[[row]] <- paste(ifelse(is.na(assignment), "NA", assignment), collapse = ";")
+    evidence_hit <- rep(seq_along(indexes), lengths(evidence_ids))
+    evidence_id <- unlist(evidence_ids, use.names = FALSE)
+    evidence <- lookup$taxonomy[evidence_id, ranks, drop = FALSE]
+    assessed <- .biohelper_rank_assignment(group, evidence, evidence_hit, evidence_id,
+      thresholds, pident, assignment_mode, best)
+    result$taxonomy[[row]] <- .biohelper_taxonomy_string(assessed$assignment)
+    for (field in names(assessed$diagnostics)) result[[field]][[row]] <- assessed$diagnostics[[field]][[1L]]
   }
   # Retain the legacy aliases for direct lcaPident callers, alongside consistent
   # numeric names used by the workflow and final output.
   result$Percent_Identity <- result$pident
   result$Sequence_coverage <- result$qcovs
   result <- result[, c("ASVs", "taxonomy", "Percent_Identity", "Sequence_coverage", "staxid",
-                       "pident", "qcovs", "evalue", "bitscore", "sseqid")]
+                       "pident", "qcovs", "evalue", "bitscore", "sseqid", names(.biohelper_assignment_diagnostic_types()))]
   attr(result, "provenance") <- list(database = database[c("identity", "provenance")],
-    parameters = list(minSim = minSim, minCov = minCov, pident = pident, thresholds = thresholds),
+    parameters = list(minSim = minSim, minCov = minCov, pident = pident, thresholds = thresholds, assignment_mode = assignment_mode),
     hit_count = nrow(blast), qualifying_hit_count = nrow(filtered), feature_count = length(query_ids),
     resolved_taxids = lookup$resolved, unresolved_taxids = lookup$unresolved)
   dir.create(dirname(output_file), recursive = TRUE, showWarnings = FALSE)

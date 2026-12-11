@@ -136,7 +136,7 @@ method's search options invalidates only that method and its downstream results.
 
 ```r
 arguments <- list(
-  blastapp_path = "/tools/blastn", method = "both", queries = "ASVs.fasta",
+  blastapp_path = "/tools/blastn", method = "fallback", queries = "ASVs.fasta",
   db = "/databases/nt",                 # formatted BLAST sequence database
   taxonomy_db = "accessionTaxa.sql",    # separate local taxonomy SQLite file
   output_path = "blast_results", nthreads = 4
@@ -164,10 +164,10 @@ The final genuine CSV is **`blastn_taxo_assignment.csv`**, containing every quer
 ASV, sorted by identifier, with no row-name column and NA for missing values:
 
 ```text
-asv,domain,kingdom,phylum,class,order,family,genus,species,pident,qcovs,evalue,assignment_method,support_method
+asv,domain,kingdom,phylum,class,order,family,genus,species,pident,qcovs,evalue,assignment_method,bitscore,sseqid,staxid,...
 ```
 
-The five new fields follow `species`. Statistics are numeric, but
+Alignment and diagnostic fields follow `species`. Statistics are numeric, but
 `phyloseq::tax_table()` can coerce them to character alongside taxonomy names.
 Representative statistics come from **one hit**, ranked by lowest E-value,
 highest bitscore, highest identity, highest coverage, then subject ID, with a
@@ -176,19 +176,33 @@ Processed tables retain the selected subject, bitscore and TaxIDs, plus the
 legacy identity/coverage aliases. `taxo_normalisation()` preserves the new
 metadata and excludes it from its ordered-name search.
 
-Compatible classifications retain the more resolved method and its statistics.
-Identical or equally resolved compatible results use the representative-hit
-ranking to choose their source; complete method ties prefer megablast.
-`assignment_method` is megablast/blastn for an unmodified chosen classification.
-Actual disagreements truncate the first conflicting rank and all finer ranks,
-setting `assignment_method = "consensus"`. `support_method` identifies the single
-method providing statistics, even for a truncated consensus; it is NA when no
-statistics exist. ASVs without qualifying hits have missing taxonomy/statistics.
+`method = "fallback"` is the default. Megablast searches all queries; blastn
+searches only queries with **zero raw megablast hits**. Any returned megablast hit
+prevents fallback, even if later excluded for coverage, identity, an uninformative
+name or an unresolved TaxID. A missing species assignment or ambiguous taxonomy
+does not trigger blastn. Each query uses one search's evidence and records the
+source in `assignment_method`. If every query has a raw megablast
+hit, the blastn executable is skipped and a completed empty stage is recorded.
+
+Explicit `method = "megablast"` or `"blastn"` searches all queries with that task.
+`method = "both"` searches all queries with both tasks and **pools raw hits before
+assignment in both modes**. Conservative returns pooled LCA; sensitive can resolve
+its first conflict using the original pooled broader-rank guard. This replaces
+merging separate taxonomic summaries, which could hide a conflict truncated within
+one search. `assignment_method` is always `megablast` or `blastn` for the
+representative alignment, or NA when its source is unavailable. The decision type
+is recorded separately in `assignment_rule`.
+ASVs without qualifying hits retain missing taxonomy/statistics.
 
 Small RDS records under `.biohelper/stages`, per-search logs and
 `blastn_taxo_assignment_provenance.rds` record file hashes, parameters, versions,
 reference identity, stage completion, hit/query counts, unresolved TaxIDs and
-assignment summaries. Sequence database identity uses available file names,
+assignment summaries. `search_strategy` records the selected search method,
+fallback trigger, fallback query IDs and searched-query counts. Fallback FASTA
+records are retained under `.biohelper/fallback_queries.fasta`; the checkpoint
+uses that file's contents and the restricted search scope. Changing taxonomy
+thresholds or assignment mode reuses searches. Switching fallback/both preserves
+the full-query megablast stage and recalculates blastn for the changed scope. Sequence database identity uses available file names,
 sizes and modification times rather than hashing an entire large database.
 After replacing a reference without changing its recorded identity, use a new
 database prefix or an explicit fresh run.
@@ -199,11 +213,80 @@ versions are unknown. Empty raw files without completion metadata are rerun;
 completed empty stages with metadata are reusable. Old processed files without
 new statistics are recalculated from reusable raw hits. The misspelled
 `blastn_taxo_assingment.csv` is detected and preserved. A final-only legacy
-analysis can be migrated without searches, but unavailable statistics/provenance
-remain NA and are marked unverified. Name-based rank selection remains compatible;
-code assuming exactly nine output columns must account for five appended fields.
+analysis can be migrated without searches using an explicit non-fallback
+conservative call, but unavailable statistics/provenance remain NA and are marked unverified. Name-based rank selection remains compatible;
+code assuming a fixed number of output columns must select the required names.
 The wrapper now returns its documented data.frame; previously it inadvertently
 returned NULL.
+
+## Conservative and sensitive BLAST assignment
+
+`assignment_mode = "conservative"` is the default in `blastn_taxo_assignment()`
+and `lcaPident()`. It retains the existing LCA rules. With more returned hits,
+additional conflicting taxa may reduce resolution even in conservative mode.
+
+```r
+arguments$assignment_mode <- "sensitive"
+sensitive <- do.call(biohelper::blastn_taxo_assignment, arguments)
+```
+
+Sensitive mode always applies the existing per-hit rank identity thresholds and
+coverage filter. Among named qualifying hits, it ranks by **bit score, then
+identity**, both descending. Coverage does not break taxonomic ties. It can resolve the **first conflicting
+rank**, provided the original evidence has no known conflict at broader ranks.
+Different species within one genus can yield a best-hit species. Different genera
+within one family can yield a best-hit genus, but species remains missing. The
+best-hit choice cannot replace the original broader LCA check. Missing broader
+names remain missing. Different taxa tied on both ranking measurements
+remain unresolved, including multiple TaxIDs attached to a single reference.
+Sensitive mode requires `pident = "before"`; `"after"` and `"no"` raise an error.
+The workflow wrapper already defaults to `"before"`. For standalone `lcaPident()`
+with sensitive mode, explicitly supply `pident = "before"` because the standalone
+conservative default remains `"no"`.
+
+With `method = "both"`, both assignment modes use the same combined raw hits and
+LCA. Sensitive mode can resolve the first conflict; it cannot lose resolution
+relative to conservative mode with the same `pident = "before"` settings. With
+fallback, each query's selected search supplies the evidence for both modes.
+The default requests 20 references per query per search. Custom search options
+remain supported. Changing mode reuses valid raw searches and recalculates taxonomy.
+Fallback routing and sensitive assignments cannot be reconstructed from a legacy
+final table without raw hit evidence.
+
+The final CSV and processed tables include `assignment_mode`,
+`conservative_taxonomy`, `assessed_rank`, and `assignment_rule`. The final
+conservative taxonomy is the result on the same evidence before `addExtra`,
+including pooled evidence for `both`. Diagnostics
+assess the first conflict, or the deepest named qualifying rank if none conflicts.
+`best_*` fields identify the top named qualifying taxon, accession, TaxID, percent
+identity, coverage and bit score. `alternative_*` fields identify the strongest
+qualifying **different taxon**, so repeated accessions of the same species do not
+hide the competitor. A displayed best_taxon in a tie does not imply assignment.
+`pident_gap` and `bitscore_gap` are best minus alternative, or NA without an
+alternative. Identity gaps may be negative when the better bit score wins.
+`retained_hits` counts BLAST records passing coverage/name filters before rank
+identity masking, including unresolved IDs and repeated records from both searches;
+`candidate_taxa` counts distinct qualifying taxa at the assessed rank. Gaps are
+alignment diagnostics, not confidence probabilities. Representative fields
+`pident`, `qcovs`, `evalue`, `bitscore`, `sseqid` and `staxid` remain a separate,
+coherent hit record; the diagnostic best hit can differ. `assignment_method`
+names the search supplying that representative record and never contains
+`consensus`. There is no `support_method` output column.
+
+`assignment_rule` uses `lca_agreement` for no known disagreement in the eligible
+named evidence (including a single hit), `lca_conflict` for a conflict retained
+under LCA, `best_hit` for sensitive resolution of the first conflict, `tied` for
+different taxa tied on bit score and identity, `unresolved` for retained hits
+without usable named taxonomy, and `no_hits` for no records remaining after
+coverage/name screening. That last label does not trigger fallback, which uses
+raw megablast hit presence. `candidate_taxa` counts distinct identity-qualified
+taxa at `assessed_rank`; `retained_hits` counts records before identity masking.
+Full field definitions are in `?lcaPident`.
+
+Older processed tables are rebuilt from reusable raw hits after these schema
+changes. Legacy final-only conversion uses the former `support_method` to recover
+the representative source when possible, maps `qualifying_hits` to `retained_hits`
+and `lca` to `lca_agreement`, and leaves unavailable provenance missing.
 
 ## Local taxonomy reliability and LCA corrections
 
@@ -228,8 +311,9 @@ phylum 79%, kingdom 71%; minCov=80 filters qcovs. minSim is the species threshol
 not an overall hit-identity filter. `pident="before"` masks each hit before LCA;
 `"after"` masks LCA ranks using the representative hit; `"no"` disables identity
 masking. Standalone lcaPident defaults to no; the wrapper defaults to before.
-Literal legacy search defaults remain unchanged: BLAST interprets perc_identity
-values as percentages, not fractions.
+Searches now request up to 20 references per query rather than 5. Custom option
+strings remain supported. Changing the options reruns the affected searches.
+BLAST interprets perc_identity values as percentages, not fractions.
 
 Assignments can change where the old fine-to-broad loop concealed a broader
 conflict, a merged hit's additional TaxIDs were discarded, or an unresolved or identity-masked

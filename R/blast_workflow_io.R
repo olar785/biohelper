@@ -1,5 +1,6 @@
 .biohelper_blast_stats_columns <- function() {
-  c("pident", "qcovs", "evalue", "assignment_method", "support_method")
+  c("pident", "qcovs", "evalue", "assignment_method",
+    "bitscore", "sseqid", "staxid", names(.biohelper_assignment_diagnostic_types()))
 }
 
 .biohelper_blast_raw_columns <- function() {
@@ -220,6 +221,26 @@
     if (any(!is.na(x[[field]]) & (!is.finite(value) | value < 0)) ||
         (field %in% c("pident", "qcovs") && any(value > 100, na.rm = TRUE))) stop("Invalid assignment statistics in ", field, call. = FALSE)
     x[[field]] <- value
+  }
+  diagnostic_types <- .biohelper_assignment_diagnostic_types()
+  for (field in intersect(names(diagnostic_types)[diagnostic_types == "double"], names(x))) {
+    value <- suppressWarnings(as.numeric(x[[field]]))
+    if (any(!is.na(x[[field]]) & !is.finite(value)) ||
+        (!field %in% c("pident_gap", "bitscore_gap") && any(value < 0, na.rm = TRUE)) ||
+        (field %in% c("best_pident", "alternative_pident", "best_qcovs", "alternative_qcovs") && any(value > 100, na.rm = TRUE))) {
+      stop("Invalid assignment diagnostics in ", field, call. = FALSE)
+    }
+    x[[field]] <- value
+  }
+  if (!processed && any(!is.na(x$assignment_method) & !x$assignment_method %in% c("megablast", "blastn"))) {
+    stop("assignment_method must be megablast, blastn or NA.", call. = FALSE)
+  }
+  if ("assignment_rule" %in% names(x) && any(!is.na(x$assignment_rule) &
+      !x$assignment_rule %in% c("lca_agreement", "lca_conflict", "best_hit", "tied", "unresolved", "no_hits"))) {
+    stop("Invalid or outdated assignment_rule in assignment table.", call. = FALSE)
+  }
+  if ("assignment_mode" %in% names(x) && any(!is.na(x$assignment_mode) & !x$assignment_mode %in% c("conservative", "sensitive"))) {
+    stop("Invalid assignment_mode in assignment table.", call. = FALSE)
   }
   if (processed) {
     widths <- lengths(strsplit(as.character(ifelse(is.na(x$taxonomy), "Unknown", x$taxonomy)), ";", fixed = TRUE))

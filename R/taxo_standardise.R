@@ -156,18 +156,38 @@
   }
   if (keep_alignment_stats) {
     aliases <- list(pident = c("pident", "Percent_Identity"), qcovs = c("qcovs", "Sequence_coverage"),
-                    evalue = "evalue", bitscore = c("bitscore", "bit.score"), sseqid = c("sseqid", "subject.id"))
+                    evalue = "evalue", bitscore = c("bitscore", "bit.score"), sseqid = c("sseqid", "subject.id"), staxid = c("staxid", "staxids"))
     for (field in names(aliases)) {
       column <- .biohelper_detect_column(df, aliases[[field]])
       value <- if (is.na(column)) rep(NA_character_, nrow(df)) else df[[column]]
-      out[[field]] <- if (field == "sseqid") as.character(value) else suppressWarnings(as.numeric(value))
+      out[[field]] <- if (field %in% c("sseqid", "staxid")) as.character(value) else suppressWarnings(as.numeric(value))
     }
     if (!"assignment_method" %in% names(out)) {
       column <- .biohelper_detect_column(df, "assignment_method")
       out$assignment_method <- if (!is.null(assignment_method)) rep(assignment_method, nrow(df)) else if (is.na(column)) rep(NA_character_, nrow(df)) else as.character(df[[column]])
     }
-    column <- .biohelper_detect_column(df, "support_method")
-    out$support_method <- if (is.na(column)) out$assignment_method else as.character(df[[column]])
+    if (is.null(assignment_method)) {
+      # Legacy final tables used support_method for the alignment's search
+      # source, while assignment_method could describe a taxonomic decision.
+      column <- .biohelper_detect_column(df, "support_method")
+      if (!is.na(column)) {
+        legacy_source <- as.character(df[[column]])
+        known <- !is.na(legacy_source) & legacy_source %in% c("megablast", "blastn")
+        out$assignment_method[known] <- legacy_source[known]
+      }
+    }
+    out$assignment_method[!out$assignment_method %in% c("megablast", "blastn")] <- NA_character_
+    diagnostic_types <- .biohelper_assignment_diagnostic_types()
+    for (field in names(diagnostic_types)) {
+      aliases <- if (field == "retained_hits") c(field, "qualifying_hits") else field
+      column <- .biohelper_detect_column(df, aliases)
+      value <- if (is.na(column)) rep(NA_character_, nrow(df)) else df[[column]]
+      if (field == "assignment_rule") {
+        value <- as.character(value)
+        value[!is.na(value) & value == "lca"] <- "lca_agreement"
+      }
+      out[[field]] <- if (diagnostic_types[[field]] == "double") suppressWarnings(as.numeric(value)) else as.character(value)
+    }
   }
 
   as.data.frame(out, stringsAsFactors = FALSE, check.names = FALSE)
@@ -233,13 +253,13 @@
   for (j in seq_along(ranks)) values[has_conflict & first <= j, j] <- NA_character_
   support_a <- ifelse(has_conflict, a_present & (!b_present | best_a), choose_a)
   selected_method <- ifelse(choose_a, a$assignment_method, b$assignment_method)
-  support_method <- ifelse(support_a, a$assignment_method, b$assignment_method)
+  representative_method <- ifelse(support_a, a$assignment_method, b$assignment_method)
   out <- data.frame(ASV = asvs, values, stringsAsFactors = FALSE, check.names = FALSE)
-  for (field in c("pident", "qcovs", "evalue", "bitscore", "sseqid")) out[[field]] <- ifelse(support_a, a[[field]], b[[field]])
-  out$assignment_method <- ifelse(has_conflict, "consensus", selected_method)
+  for (field in c("pident", "qcovs", "evalue", "bitscore", "sseqid", "staxid", names(.biohelper_assignment_diagnostic_types()))) out[[field]] <- ifelse(support_a, a[[field]], b[[field]])
+  out$assignment_method <- representative_method
   has_statistics <- !is.na(out$pident) | !is.na(out$qcovs) | !is.na(out$evalue)
-  out$assignment_method[!has_statistics & rowSums(!is.na(values)) == 0L & !has_conflict] <- NA_character_
-  out$support_method <- ifelse(has_statistics, support_method, NA_character_)
+  out$assignment_method[!has_statistics] <- selected_method[!has_statistics]
+  out$assignment_method[!has_statistics & rowSums(!is.na(values)) == 0L] <- NA_character_
   out
 }
 
@@ -253,12 +273,15 @@
   .biohelper_validate_blastn_taxo_assignment_output(out)
   out <- janitor::clean_names(out)
   out <- out[, c("asv", tolower(.biohelper_taxonomy_output_ranks()), .biohelper_blast_stats_columns()), drop = FALSE]
-  out$support_method[is.na(out$pident) & is.na(out$qcovs) & is.na(out$evalue)] <- NA_character_
   .biohelper_validate_blastn_taxo_assignment_output(out)
   out
 }
 
 .biohelper_validate_blastn_taxo_assignment_output <- function(out) {
+  method <- .biohelper_detect_column(out, "assignment_method")
+  if (!is.na(method) && any(!is.na(out[[method]]) & !out[[method]] %in% c("megablast", "blastn"))) {
+    stop("assignment_method must be megablast, blastn or NA.", call. = FALSE)
+  }
   domain_col <- .biohelper_detect_column(out, c("Domain", "domain"))
   bad_domain <- !is.na(domain_col) &&
     any(tolower(trimws(as.character(out[[domain_col]]))) %in% c("blastn", "megablast"), na.rm = TRUE)

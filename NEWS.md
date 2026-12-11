@@ -1,3 +1,44 @@
+# biohelper 0.25.0.9000 (development)
+
+## BLAST assignment modes and diagnostics
+
+- Renamed the agreement decision from `lca` to `lca_agreement` and the output
+  count `qualifying_hits` to `retained_hits`, including standalone `lcaPident()`.
+  Removed `support_method` from new BLAST outputs. `assignment_method` now records
+  only the representative alignment's search source (`megablast`/`blastn`, or NA);
+  it never contains `consensus`. Updated help distinguishes retained records from
+  identity-qualified candidate taxa. Old processed files rebuild from cached raw
+  hits; legacy final-only tables migrate their available source and diagnostics.
+- Added `assignment_mode = "conservative"` (default) and opt-in `"sensitive"`
+  to `blastn_taxo_assignment()` and `lcaPident()`. Conservative retains current
+  assignment rules. Sensitive uses per-hit rank identity thresholds and resolves
+  only the first conflicting rank by highest bitscore, then identity.
+  Coverage remains an eligibility filter and diagnostic; it cannot break ties.
+  Sensitive mode requires `pident = "before"` and rejects `"after"`/`"no"`.
+  The original broader LCA prevents cascading assignments to finer ranks;
+  genuinely tied taxa remain unresolved. Explicit both-search decisions use
+  pooled raw evidence in BOTH modes. Existing identity thresholds are unchanged.
+- Added default `method = "fallback"`: megablast searches all queries and blastn
+  searches only queries with zero raw megablast hits. Coverage/identity/name
+  filtering, unresolved TaxIDs and ambiguous ranks do not trigger fallback.
+  Empty fallback scopes skip the blastn executable. Search-scope checkpoints,
+  selected FASTA records and strategy provenance support safe resumption.
+- `method = "both"` pools raw hits before conservative and sensitive assignment,
+  replacing the historical merge of separately truncated taxonomic summaries.
+  The final conservative comparison uses that same pooled evidence.
+- Default BLAST searches now request 20 references rather than 5; custom option
+  strings remain supported. More returned evidence can change conservative LCA.
+- Processed tables and final CSVs retain the conservative taxonomy, assignment
+  mode/rule, assessed rank, best and strongest different-taxon hit details,
+  identity/bit-score gaps, qualifying-hit and candidate-taxon counts. Final
+  outputs now also retain representative bitscore, subject and TaxIDs.
+  Normalisation preserves these fields separately from taxonomy names.
+- Mode/implementation changes invalidate taxonomy and consensus checkpoints while
+  retaining compatible raw searches. Old processed tables lacking diagnostics
+  are recalculated. Sensitive mode requires hit evidence for legacy final-only
+  results. Updated help and README document ranking, ties, pooled evidence,
+  diagnostics, threshold semantics and search-limit changes.
+
 # biohelper 0.25.0
 
 ## Taxonomy normalisation

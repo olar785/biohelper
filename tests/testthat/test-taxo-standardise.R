@@ -135,7 +135,7 @@ test_that("blastn_taxo_assignment final formatter keeps method out of Domain", {
   expect_equal(
     colnames(output),
     c("asv", "domain", "kingdom", "phylum", "class", "order", "family", "genus", "species",
-      "pident", "qcovs", "evalue", "assignment_method", "support_method")
+      biohelper:::.biohelper_blast_stats_columns())
   )
   expect_equal(output$assignment_method, "megablast")
   expect_false("superkingdom" %in% colnames(output))

@@ -1,6 +1,6 @@
 Package: biohelper
 Title: Helper bioinformatics and data analysis functions
-Version: 0.25.0
+Version: 0.25.0.9000
 Authors@R: 
     person(given = "Olivier", family = "Laroche", email = "olar785@aucklanduni.ac.nz", 
            role = c("aut", "cre"),

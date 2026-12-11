@@ -1,24 +1,32 @@
 #' Resumable BLAST taxonomy assignment with provenance
 #'
 #' @description
-#' Run local megablast, blastn or both, apply [lcaPident()], and combine compatible
-#' assignments. Each search, each taxonomy table and the final consensus has an
-#' independent, validated checkpoint. A failed downstream stage does not repeat
-#' a completed BLAST search. Existing taxonomic thresholds and search-option
-#' defaults are retained.
+#' Run local megablast, blastn, a megablast-first fallback, or both searches,
+#' then apply [lcaPident()]. Each search, each taxonomy table and the final
+#' consensus has an independent, validated checkpoint. A failed downstream stage does not repeat
+#' a completed BLAST search. Existing rank identity thresholds are retained.
+#' Searches now request up to 20 references per query by default.
 #'
 #' @param blastapp_path Path to the BLAST+ `blastn` executable, or a command
 #' resolvable on PATH. The executable and version are recorded.
-#' @param method `"megablast"` (default), `"blastn"` or `"both"`.
+#' @param method `"fallback"` (default), `"megablast"`, `"blastn"` or `"both"`.
+#' fallback runs megablast for all queries, then blastn only for queries with ZERO
+#' raw megablast hits. A returned hit prevents fallback even if it later fails
+#' coverage, identity or name filtering, or its TaxID cannot be resolved locally.
+#' Filtering failure, ambiguity and missing rank assignments do not trigger
+#' another search. If every query has a raw megablast hit, blastn is not executed.
+#' both runs both searches for all queries and pools raw hits before assignment
+#' in BOTH conservative and sensitive modes. The default 20-reference limit
+#' applies separately to each search. Repeated hits do not receive extra votes.
 #' @param queries Query FASTA file with unique, non-empty feature IDs. Headers
 #' are read up to their first whitespace. Every query is retained in the final
 #' table, including queries without qualifying hits.
 #' @param megablast_opts Additional BLAST option string. Default
-#' `"-evalue 0.001 -max_target_seqs 5 -perc_identity 0.8"`, retained for compatibility.
+#' `"-evalue 0.001 -max_target_seqs 20 -perc_identity 0.8"`. The previous hit limit was 5.
 #' BLAST interprets `-perc_identity` in percent, not as a fraction. Controlled
 #' input/output/task/thread flags and shell control characters are rejected.
 #' @param blastn_opts Additional blastn options. Default
-#' `"-evalue 0.001 -max_target_seqs 5 -perc_identity 0.7"`, retained for compatibility.
+#' `"-evalue 0.001 -max_target_seqs 20 -perc_identity 0.7"`. The previous hit limit was 5.
 #' @param db Formatted local BLAST database prefix or name resolvable through
 #' BLASTDB. Reference identity records available database files, sizes and
 #' modification times, avoiding full hashing of very large sequence databases.
@@ -32,7 +40,9 @@
 #' biohelper cache. Internal LCA calls always receive update=FALSE. No download
 #' occurs when FALSE. See Database handling below.
 #' @param pident `"before"` (default), `"after"` or `"no"`: apply rank identity
-#' thresholds before LCA, after LCA using the representative hit, or not at all.
+#' thresholds before LCA, after LCA using the representative hit, or not at all
+#' for conservative assignments. Sensitive mode requires pident="before" and
+#' applies per-hit rank thresholds; after/no raise an informative error.
 #' @param pgenus Genus identity threshold, default 95 percent.
 #' @param pfamily Family identity threshold, default 87 percent.
 #' @param porder Order identity threshold, default 83 percent.
@@ -62,12 +72,32 @@
 #' Default NULL uses biohelper's managed cache if present, otherwise taxizedb's
 #' existing local `NCBI.sql`. This is distinct from the BLAST sequence `db`.
 #'
+#' @param assignment_mode `"conservative"` (default) retains current LCA rules.
+#' `"sensitive"` can resolve the first conflicting rank using the best qualifying
+#' hit. Broader ranks must have no known conflict in the original evidence; this
+#' choice cannot unlock finer ranks. Ranking is bitscore, then percent identity,
+#' both descending. Different taxa tied on both retain LCA. Coverage remains
+#' an eligibility filter and diagnostic, and does not break taxonomic ties.
+#' With method="both", both assignment modes and diagnostics assess pooled raw
+#' evidence. Conservative retains pooled LCA; sensitive can resolve its first
+#' conflicting rank. A per-method summary cannot hide a conflict from either
+#' mode. Fallback uses one search's evidence per query, with no cross-search
+#' pooling. See [lcaPident()] for details.
+#'
 #' @section Checkpoints and interruption:
 #' Search outputs are `megablast_output.csv` and/or `blastn_output.csv`: despite
 #' these legacy suffixes, raw BLAST files remain headerless 12-column TSV.
 #' Processed tables are `megablast_output_processed.csv` and/or
 #' `blastn_output_processed.csv`, written as genuine CSV. The final genuine CSV
 #' is `blastn_taxo_assignment.csv` (corrected spelling).
+#'
+#' For fallback, `.biohelper/fallback_queries.fasta` preserves the selected input
+#' records, including full headers and multiline sequences. The selected query
+#' contents and distinct search scope enter the blastn checkpoint signature.
+#' Changing assignment thresholds or mode does not change fallback routing.
+#' An empty fallback scope produces a validated empty output/checkpoint without
+#' invoking blastn. Switching fallback/both invalidates the blastn search scope;
+#' the full-query megablast search remains reusable.
 #'
 #' Stage records are small RDS files under `.biohelper/stages`. They contain
 #' completion status, input/output hashes, relevant parameters, software and
@@ -79,6 +109,11 @@
 #' Rerun the same call after interruption. Changing LCA parameters invalidates
 #' processed tables and consensus, not BLAST. Changing one method's search
 #' options invalidates that search and its downstream results independently.
+#' Changing assignment_mode recalculates taxonomy and consensus, reusing raw
+#' searches. The new default hit limit changes the search signature; existing
+#' searches with the old options are rerun unless those options are explicitly
+#' supplied. A limit of 20 references still does not guarantee all competing
+#' taxa are retrieved. Custom BLAST option strings are honoured.
 #' Changing `addExtra` recalculates only the final table, reusing completed
 #' searches and LCA assignments. The added groups appear in the returned table
 #' and final CSV; method-specific processed files retain their direct LCA
@@ -109,8 +144,11 @@
 #' the new representative-hit columns are reprocessed from reusable raw BLAST.
 #'
 #' The old filename `blastn_taxo_assingment.csv` is detected and preserved. When
-#' only a structurally valid final table exists, it can be migrated without
-#' rerunning BLAST. Unknown statistics/provenance remain NA and adoption is marked
+#' only a structurally valid final table exists, explicit non-fallback conservative
+#' calls can migrate it without
+#' rerunning BLAST. Fallback routing and sensitive mode require raw hit evidence
+#' and never infer it
+#' from an adopted final table. Unknown statistics/diagnostics remain NA; adoption is marked
 #' unverified; old parameters cannot be inferred. When intermediates exist, they
 #' are used to reconstruct the new statistics and the corrected final filename.
 #'
@@ -132,49 +170,67 @@
 #' omits taxizedb's large hierarchy table and is consumed by biohelper's own reader.
 #'
 #' @section Consensus and representative statistics:
-#' Compatible assignments retain the result with the most populated taxonomy
-#' ranks. If both methods disagree, retain the selected higher-level taxonomy
-#' and clear the first conflicting rank and all finer ranks. ASVs present in one
-#' method are retained. Conflicting duplicate ASVs within one method are rejected.
+#' In fallback, each query uses only its megablast hits or its blastn fallback
+#' hits. With both, raw hits are combined before applying either assignment mode.
+#' Conservative checks pooled ranks broad to narrow and clears the first conflict
+#' and finer ranks. Sensitive uses the same original pooled LCA as its broader-rank
+#' guard. This replaces the historical both-method merge of separate summaries,
+#' which could hide conflicts already truncated within one method. Method-specific
+#' processed files are still retained; final diagnostics describe pooled evidence.
 #'
 #' A representative hit is ordered by lowest E-value, highest bitscore, highest
-#' identity, highest qcovs, then subject ID. Complete ties have a canonical row
-#' tie-breaker. Between otherwise tied methods megablast is preferred. For equally
-#' resolved compatible/identical classifications, this representative ranking
-#' chooses the method; assignment_method records that method, not consensus.
-#' Consensus is reserved for taxonomy actually truncated because of disagreement.
-#'
-#' More resolved compatible assignments retain their own method's statistics.
-#' For disagreement, statistics come from the better representative method. Identity,
-#' coverage and E-value always come from one hit. These are alignment measurements,
-#' not LCA confidence, and need not individually justify the whole consensus.
+#' identity, highest qcovs, then subject ID, with deterministic remaining ties.
+#' Between identical representative hits, megablast is preferred. These criteria
+#' select alignment statistics; coverage cannot resolve taxonomic ties in sensitive
+#' mode. Identity, coverage, E-value, bitscore, subject and TaxIDs always come from
+#' one hit. These are alignment measurements, not LCA confidence, and can differ
+#' from the best qualifying candidate at the assessed taxonomic rank.
 #'
 #' @return Invisibly returns the final data.frame and writes it as CSV, with
 #' columns in this order: `asv`, `domain`, `kingdom`, `phylum`, `class`, `order`,
 #' `family`, `genus`, `species`, `pident`, `qcovs`, `evalue`, `assignment_method`,
-#' `support_method`. One row per query ASV, sorted by ID; missing values are NA
+#' followed by `bitscore`, `sseqid`, `staxid` and all assignment
+#' diagnostics documented in [lcaPident()]. One row per query ASV, sorted by ID;
+#' missing values are NA
 #' (written as `NA`), with no row-name column. Alignment statistics are numeric.
 #' phyloseq tax_table may coerce them to character alongside rank names.
 #'
-#' assignment_method is megablast/blastn for a selected compatible assignment,
-#' or consensus for conflict truncation. support_method identifies the one method
-#' providing representative statistics; it is NA when no statistics are available.
+#' assignment_method is `megablast` or `blastn`, identifying the search supplying
+#' the representative alignment statistics and identifiers; it is NA when the
+#' source is unavailable. It never contains consensus. With pooled hits, this
+#' source label does not attribute all taxonomic evidence to one search.
+#' `assignment_rule` records agreement, LCA conflict, best-hit selection or a tie.
+#' There is no support_method column.
 #' ASVs without qualifying hits have missing taxonomy/statistics/provenance.
 #'
 #' `blastn_taxo_assignment_provenance.rds` records parameters, versions, database
 #' identity, query/hit counts, stage records, unresolved TaxID counts and assignment
-#' summaries. `output_options$addExtra` records whether extra kingdom assignment
+#' summaries. `parameters$assignment_mode` records the assignment mode. Diagnostics
+#' are retained in processed files and the final CSV, including resumed results.
+#' The final conservative_taxonomy is the conservative assignment on the same
+#' evidence before addExtra: pooled for both, and per-query selected-search evidence
+#' for fallback. `search_strategy` records the search method, fallback trigger,
+#' selected fallback query IDs and searched-query counts. Representative statistics
+#' come from one selected hit, recorded by assignment_method. Identical
+#' representative hits present in both searches prefer megablast. Diagnostic
+#' best_* fields can refer to a different hit/search, as rank qualification is separate from
+#' representative ranking. `output_options$addExtra` records whether extra kingdom assignment
 #' was enabled. A legacy final-only adoption records its unverified provenance in
-#' the consensus checkpoint. Existing callers selecting rank columns by name
+#' the consensus checkpoint. Legacy final-only tables recover the representative
+#' source from the former support_method column when available; unsupported method
+#' labels become NA. Old qualifying_hits and lca diagnostic labels migrate to
+#' retained_hits and lca_agreement. Schema changes rebuild processed/final stages
+#' from compatible cached raw hits without repeating their BLAST searches.
+#' Existing callers selecting rank columns by name
 #' remain compatible; callers assuming exactly nine columns must account for the
-#' five appended columns. The previous implementation documented a returned table
+#' appended statistics and diagnostics columns. The previous implementation documented a returned table
 #' but actually returned NULL; the function now returns its documented data.frame.
 #'
 #' @export
 #' @examples
 #' \dontrun{
 #' arguments <- list(
-#'   blastapp_path = "/tools/blastn", method = "both", queries = "ASVs.fasta",
+#'   blastapp_path = "/tools/blastn", method = "fallback", queries = "ASVs.fasta",
 #'   db = "/databases/nt", output_path = "blast_results", nthreads = 4,
 #'   taxonomy_db = "accessionTaxa.sql", addExtra = TRUE
 #' )
@@ -193,10 +249,10 @@
 
 blastn_taxo_assignment <- function(
     blastapp_path,
-    method = "megablast",
+    method = "fallback",
     queries,
-    megablast_opts = "-evalue 0.001 -max_target_seqs 5 -perc_identity 0.8",
-    blastn_opts = "-evalue 0.001 -max_target_seqs 5 -perc_identity 0.7",
+    megablast_opts = "-evalue 0.001 -max_target_seqs 20 -perc_identity 0.8",
+    blastn_opts = "-evalue 0.001 -max_target_seqs 20 -perc_identity 0.7",
     db,
     output_path,
     nthreads,
@@ -214,13 +270,18 @@ blastn_taxo_assignment <- function(
     resume = TRUE,
     overwrite = FALSE,
     taxonomy_db = NULL,
-    addExtra = TRUE
+    addExtra = TRUE,
+    assignment_mode = "conservative"
 ) {
   if (!is.logical(addExtra) || length(addExtra) != 1L || is.na(addExtra)) {
     stop("`addExtra` must be TRUE or FALSE.", call. = FALSE)
   }
-  method <- match.arg(method, c("megablast", "blastn", "both"))
+  assignment_mode <- match.arg(assignment_mode, c("conservative", "sensitive"))
+  method <- match.arg(method, c("fallback", "megablast", "blastn", "both"))
   pident <- match.arg(pident, c("before", "after", "no"))
+  if (assignment_mode == "sensitive" && pident != "before") {
+    stop('Sensitive mode requires pident = "before" so every candidate meets its rank identity threshold.', call. = FALSE)
+  }
   for (flag in list(resume, overwrite, update)) if (!is.logical(flag) || length(flag) != 1L || is.na(flag)) stop("resume, overwrite and update must be TRUE or FALSE.", call. = FALSE)
   for (value in list(queries, db, output_path, blastapp_path)) if (!is.character(value) || length(value) != 1L || is.na(value) || !nzchar(value)) stop("Supply single paths/names for queries, db, output_path and blastapp_path.", call. = FALSE)
   if (!is.numeric(nthreads) || length(nthreads) != 1L || !is.finite(nthreads) || nthreads < 1 || nthreads != floor(nthreads)) stop("nthreads must be a positive integer.", call. = FALSE)
@@ -234,7 +295,7 @@ blastn_taxo_assignment <- function(
   release_lock <- .biohelper_acquire_workflow_lock(output_path)
   on.exit(release_lock())
   checkpoints <- file.path(output_path, ".biohelper", "stages")
-  methods <- if (method == "both") c("megablast", "blastn") else method
+  methods <- if (method %in% c("both", "fallback")) c("megablast", "blastn") else method
   outputs <- stats::setNames(file.path(output_path, paste0(methods, "_output.csv")), methods)
   processed <- stats::setNames(file.path(output_path, paste0(methods, "_output_processed.csv")), methods)
   final_file <- file.path(output_path, "blastn_taxo_assignment.csv")
@@ -247,12 +308,12 @@ blastn_taxo_assignment <- function(
   }
   parameters <- list(minSim = minSim, minCov = minCov, pident = pident,
                      pgenus = pgenus, pfamily = pfamily, porder = porder,
-                     pclass = pclass, pphylum = pphylum, pkingdom = pkingdom, taxonly = taxonly)
+                     pclass = pclass, pphylum = pphylum, pkingdom = pkingdom, taxonly = taxonly, assignment_mode = assignment_mode)
   options <- list(megablast = megablast_opts, blastn = blastn_opts)
   for (search in methods) .biohelper_validate_assignment_options(options[[search]])
   query_fingerprint <- .biohelper_file_fingerprint(queries)
   reference <- .biohelper_blast_db_identity(db)
-  configuration <- list(method = method, queries = query_fingerprint, database = reference,
+  configuration <- list(output_schema = "blast_assignment_v6", method = method, queries = query_fingerprint, database = reference,
     options = options[methods], parameters = parameters, versions = versions, output_options = output_options,
     taxonomy = .biohelper_file_fingerprint(.biohelper_lca_db_path(taxonomy_db), content = FALSE))
   final_metadata_file <- file.path(checkpoints, "consensus.rds")
@@ -266,8 +327,10 @@ blastn_taxo_assignment <- function(
     }
     previous_configuration <- final_metadata$signature
     previous_configuration$output_options <- NULL
+    previous_configuration$output_schema <- NULL
     base_configuration <- configuration
     base_configuration$output_options <- NULL
+    base_configuration$output_schema <- NULL
     if (!any(file.exists(c(outputs, processed))) &&
         identical(previous_configuration, base_configuration)) {
       if (!is.null(final_metadata$base_output)) {
@@ -289,7 +352,7 @@ blastn_taxo_assignment <- function(
   }
   # A final-only legacy analysis can be recovered without rerunning BLAST.
   # When intermediates exist, use them to recover the new alignment statistics.
-  if (resume && !update && is.null(final_metadata) && !any(file.exists(c(outputs, processed)))) {
+  if (resume && !update && method != "fallback" && assignment_mode == "conservative" && is.null(final_metadata) && !any(file.exists(c(outputs, processed)))) {
     candidate <- if (file.exists(final_file)) final_file else legacy_file
     if (file.exists(candidate)) {
       out <- .biohelper_adopt_legacy_final(candidate, final_file, ids, configuration, checkpoints, overwrite, transform = transform_final)
@@ -300,18 +363,37 @@ blastn_taxo_assignment <- function(
   executable <- .biohelper_blast_executable(blastapp_path)
   stages <- list()
   raw <- list()
+  search_ids <- stats::setNames(rep(list(ids), length(methods)), methods)
   for (search in methods) {
-    signature <- list(schema = "blast_search_v1", query = query_fingerprint, reference = reference,
+    search_queries <- queries
+    search_fingerprint <- query_fingerprint
+    fallback_search <- method == "fallback" && search == "blastn"
+    if (fallback_search) {
+      search_ids[[search]] <- setdiff(ids, raw$megablast$query_ids)
+      search_queries <- .biohelper_write_fallback_queries(queries, search_ids[[search]],
+        file.path(output_path, ".biohelper", "fallback_queries.fasta"))
+      search_fingerprint <- .biohelper_file_fingerprint(search_queries)
+      message("Fallback routing: ", length(search_ids[[search]]), " of ", length(ids), " queries have zero raw megablast hits.")
+    }
+    signature <- list(schema = if (fallback_search) "blast_fallback_search_v1" else "blast_search_v1",
+      query = search_fingerprint, reference = reference,
       executable = executable, task = search, options = options[[search]], nthreads = nthreads)
     validate <- function(path) {
       x <- .biohelper_read_blast_stage(path, allow_empty = file.exists(file.path(checkpoints, paste0(search, "_search.rds"))))
-      if (any(!x$qseqid %in% ids)) stop("BLAST output contains query IDs absent from the FASTA.", call. = FALSE)
+      if (any(!x$qseqid %in% search_ids[[search]])) stop("BLAST output contains query IDs outside the requested search scope.", call. = FALSE)
       list(hit_count = nrow(x), query_count = length(unique(x$qseqid)), query_ids = sort(unique(x$qseqid)))
     }
     stage <- .biohelper_stage(paste0(search, "_search"), paste0(search, " search"), outputs[[search]], signature,
-      run = function(path) .biohelper_run_assignment_search(executable$path, queries, db, search, options[[search]], nthreads,
-        path, file.path(output_path, paste0(search, "_search.log"))), validate = validate,
-      checkpoint_dir = checkpoints, resume = resume, overwrite = overwrite)
+      run = function(path) {
+        if (!length(search_ids[[search]])) {
+          file.create(path)
+          message("No fallback queries: blastn executable was not run.")
+          return(list(execution = "skipped_empty_query_set", searched_query_count = 0L))
+        }
+        .biohelper_run_assignment_search(executable$path, search_queries, db, search, options[[search]], nthreads,
+          path, file.path(output_path, paste0(search, "_search.log")))
+      }, validate = validate,
+      checkpoint_dir = checkpoints, resume = resume, overwrite = overwrite, adopt = !fallback_search)
     raw[[search]] <- stage$value
     stages[[paste0(search, "_search")]] <- stage$metadata
   }
@@ -319,11 +401,13 @@ blastn_taxo_assignment <- function(
   database <- .biohelper_prepare_lca_db(update, taxonomy_db)
   tables <- list()
   for (search in methods) {
-    signature <- list(schema = "lca_assignment_v2", raw = stages[[paste0(search, "_search")]]$output,
+    signature <- list(schema = "lca_assignment_v4", raw = stages[[paste0(search, "_search")]]$output,
       parameters = parameters, taxonomy = database[c("identity", "provenance")], versions = versions,
       raw_provenance_verified = stages[[paste0(search, "_search")]]$provenance_verified,
       raw_generation = stages[[paste0(search, "_search")]]$generation,
-      implementation = .biohelper_implementation_hash(list(lcaPident, .biohelper_lca_lookup, .biohelper_representative_order)))
+      implementation = .biohelper_implementation_hash(list(lcaPident, .biohelper_lca_lookup, .biohelper_representative_order,
+        .biohelper_rank_assignment, .biohelper_lca_consensus, .biohelper_sensitive_order,
+        .biohelper_assignment_diagnostic_types, .biohelper_empty_assignment_diagnostics, .biohelper_taxonomy_string)))
     stage <- .biohelper_stage(paste0(search, "_taxonomy"), paste0(search, " taxonomy"), processed[[search]], signature,
       run = function(path) {
         result <- do.call(lcaPident, c(list(blast_file = outputs[[search]], output_file = path,
@@ -333,6 +417,8 @@ blastn_taxo_assignment <- function(
         provenance
       }, validate = function(path) {
         result <- .biohelper_read_assignment_csv(path, processed = TRUE, ids = ids)
+        if (!all(c("staxid", names(.biohelper_assignment_diagnostic_types())) %in% names(result)) ||
+            !all(result$assignment_mode == assignment_mode)) stop("Processed table lacks matching assignment-mode diagnostics.", call. = FALSE)
         if (!identical(sort(result$ASVs), raw[[search]]$query_ids)) stop("Processed table is incomplete: ASV IDs differ from raw BLAST queries.", call. = FALSE)
         result
       },
@@ -340,27 +426,38 @@ blastn_taxo_assignment <- function(
     tables[[search]] <- stage$value
     stages[[paste0(search, "_taxonomy")]] <- stage$metadata
   }
-  signature <- list(schema = "blast_consensus_v3", output_options = output_options,
+  signature <- list(schema = "blast_consensus_v6", method = method, output_options = output_options,
     taxonomy = if (addExtra) database[c("identity", "schema")] else NULL, inputs = lapply(methods, function(x) stages[[paste0(x, "_taxonomy")]]$output),
     input_generations = lapply(methods, function(x) stages[[paste0(x, "_taxonomy")]]$generation),
     queries = query_fingerprint, version = versions$biohelper,
     implementation = .biohelper_implementation_hash(list(.biohelper_merge_blast_taxonomy_tables,
-      .biohelper_standardise_taxonomy_columns, .biohelper_format_blastn_taxo_assignment_output)))
+      .biohelper_standardise_taxonomy_columns, .biohelper_format_blastn_taxo_assignment_output,
+      .biohelper_finalize_blast_modes, .biohelper_assignment_diagnostic_types)))
   stage <- .biohelper_stage("consensus", "Consensus merging", final_file, signature,
     run = function(path) {
-      merged <- .biohelper_merge_blast_taxonomy_tables(tables)
+      merged <- .biohelper_finalize_blast_modes(tables, outputs, assignment_mode, parameters, database, output_path, pool = method == "both")
       out <- .biohelper_pad_assignments(.biohelper_format_blastn_taxo_assignment_output(merged), ids)
+      missing <- is.na(out$assignment_mode)
+      out$assignment_mode[missing] <- assignment_mode
+      out$assignment_rule[missing] <- "no_hits"
+      out$retained_hits[missing] <- 0
+      out$candidate_taxa[missing] <- 0
       if (addExtra) out <- .biohelper_blast_extra_kingdoms(out, database = database)
       readr::write_csv(out, path, na = "NA")
       list(features = nrow(out), resolution = table(rowSums(!is.na(out[, tolower(.biohelper_taxonomy_output_ranks()), drop = FALSE]))),
-           assignment_methods = table(out$assignment_method, useNA = "ifany"), support_methods = table(out$support_method, useNA = "ifany"))
+           assignment_methods = table(out$assignment_method, useNA = "ifany"),
+           assignment_rules = table(out$assignment_rule, useNA = "ifany"))
     }, validate = function(path) .biohelper_read_assignment_csv(path, ids = ids), checkpoint_dir = checkpoints,
     resume = resume, overwrite = overwrite, adopt = FALSE)
   stages$consensus <- stage$metadata
   provenance <- list(complete = TRUE, created_utc = format(Sys.time(), tz = "UTC", usetz = TRUE),
     versions = versions, blast = executable, reference_database = reference,
     taxonomy_database = database[c("identity", "provenance")], parameters = parameters, output_options = output_options,
-    searches = options[methods], query_count = length(ids), hit_counts = lapply(raw, function(x) x$hit_count),
+    searches = options[methods], search_strategy = list(method = method,
+      fallback_trigger = if (method == "fallback") "zero_raw_megablast_hits" else NULL,
+      fallback_query_ids = if (method == "fallback") search_ids$blastn else NULL,
+      searched_query_counts = lapply(search_ids, length)),
+    query_count = length(ids), hit_counts = lapply(raw, function(x) x$hit_count),
     input_provenance_verified = all(vapply(stages, function(x) isTRUE(x$provenance_verified), logical(1))), stages = stages)
   .biohelper_atomic_rds(provenance, file.path(output_path, "blastn_taxo_assignment_provenance.rds"))
   invisible(stage$value)

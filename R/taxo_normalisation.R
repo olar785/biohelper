@@ -267,7 +267,8 @@ taxo_normalisation = function(obj, sqlFile, addExtra = TRUE, spnc = FALSE, ranks
   taxa_id = c("otu","otus","asv","asvs","feature_id","feature.id","nR")
   # Alignment/provenance fields can accompany a taxonomy table, but must never
   # become names in the ordered taxonomy search. Restore them without cleaning.
-  metadata_columns <- intersect(c(.biohelper_blast_stats_columns(), "bitscore", "sseqid"), colnames(df))
+  metadata_columns <- intersect(c(.biohelper_blast_stats_columns(), "bitscore", "sseqid",
+    "support_method", "qualifying_hits"), colnames(df))
   feature_metadata <- df[, metadata_columns, drop = FALSE]
   id_column <- .biohelper_detect_column(df, setdiff(taxa_id, "nR"))
   metadata_ids <- if (is.na(id_column)) rownames(df) else as.character(df[[id_column]])

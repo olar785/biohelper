@@ -6,10 +6,10 @@
 \usage{
 blastn_taxo_assignment(
   blastapp_path,
-  method = "megablast",
+  method = "fallback",
   queries,
-  megablast_opts = "-evalue 0.001 -max_target_seqs 5 -perc_identity 0.8",
-  blastn_opts = "-evalue 0.001 -max_target_seqs 5 -perc_identity 0.7",
+  megablast_opts = "-evalue 0.001 -max_target_seqs 20 -perc_identity 0.8",
+  blastn_opts = "-evalue 0.001 -max_target_seqs 20 -perc_identity 0.7",
   db,
   output_path,
   nthreads,
@@ -27,26 +27,35 @@ blastn_taxo_assignment(
   resume = TRUE,
   overwrite = FALSE,
   taxonomy_db = NULL,
-  addExtra = TRUE
+  addExtra = TRUE,
+  assignment_mode = "conservative"
 )
 }
 \arguments{
 \item{blastapp_path}{Path to the BLAST+ \code{blastn} executable, or a command
 resolvable on PATH. The executable and version are recorded.}
 
-\item{method}{\code{"megablast"} (default), \code{"blastn"} or \code{"both"}.}
+\item{method}{\code{"fallback"} (default), \code{"megablast"}, \code{"blastn"} or \code{"both"}.
+fallback runs megablast for all queries, then blastn only for queries with ZERO
+raw megablast hits. A returned hit prevents fallback even if it later fails
+coverage, identity or name filtering, or its TaxID cannot be resolved locally.
+Filtering failure, ambiguity and missing rank assignments do not trigger
+another search. If every query has a raw megablast hit, blastn is not executed.
+both runs both searches for all queries and pools raw hits before assignment
+in BOTH conservative and sensitive modes. The default 20-reference limit
+applies separately to each search. Repeated hits do not receive extra votes.}
 
 \item{queries}{Query FASTA file with unique, non-empty feature IDs. Headers
 are read up to their first whitespace. Every query is retained in the final
 table, including queries without qualifying hits.}
 
 \item{megablast_opts}{Additional BLAST option string. Default
-\code{"-evalue 0.001 -max_target_seqs 5 -perc_identity 0.8"}, retained for compatibility.
+\code{"-evalue 0.001 -max_target_seqs 20 -perc_identity 0.8"}. The previous hit limit was 5.
 BLAST interprets \code{-perc_identity} in percent, not as a fraction. Controlled
 input/output/task/thread flags and shell control characters are rejected.}
 
 \item{blastn_opts}{Additional blastn options. Default
-\code{"-evalue 0.001 -max_target_seqs 5 -perc_identity 0.7"}, retained for compatibility.}
+\code{"-evalue 0.001 -max_target_seqs 20 -perc_identity 0.7"}. The previous hit limit was 5.}
 
 \item{db}{Formatted local BLAST database prefix or name resolvable through
 BLASTDB. Reference identity records available database files, sizes and
@@ -67,7 +76,9 @@ biohelper cache. Internal LCA calls always receive update=FALSE. No download
 occurs when FALSE. See Database handling below.}
 
 \item{pident}{\code{"before"} (default), \code{"after"} or \code{"no"}: apply rank identity
-thresholds before LCA, after LCA using the representative hit, or not at all.}
+thresholds before LCA, after LCA using the representative hit, or not at all
+for conservative assignments. Sensitive mode requires pident="before" and
+applies per-hit rank thresholds; after/no raise an informative error.}
 
 \item{pgenus}{Genus identity threshold, default 95 percent.}
 
@@ -107,35 +118,66 @@ assignments, fill missing kingdoms using the same starting groups as
 other taxonomy ranks and alignment statistics are preserved. Matching uses
 the retained consensus names and \code{taxonomy_db}, supporting both database
 schemas below. FALSE retains the direct BLAST/LCA kingdom assignments.}
+
+\item{assignment_mode}{\code{"conservative"} (default) retains current LCA rules.
+\code{"sensitive"} can resolve the first conflicting rank using the best qualifying
+hit. Broader ranks must have no known conflict in the original evidence; this
+choice cannot unlock finer ranks. Ranking is bitscore, then percent identity,
+both descending. Different taxa tied on both retain LCA. Coverage remains
+an eligibility filter and diagnostic, and does not break taxonomic ties.
+With method="both", both assignment modes and diagnostics assess pooled raw
+evidence. Conservative retains pooled LCA; sensitive can resolve its first
+conflicting rank. A per-method summary cannot hide a conflict from either
+mode. Fallback uses one search's evidence per query, with no cross-search
+pooling. See \code{\link[=lcaPident]{lcaPident()}} for details.}
 }
 \value{
 Invisibly returns the final data.frame and writes it as CSV, with
 columns in this order: \code{asv}, \code{domain}, \code{kingdom}, \code{phylum}, \code{class}, \code{order},
 \code{family}, \code{genus}, \code{species}, \code{pident}, \code{qcovs}, \code{evalue}, \code{assignment_method},
-\code{support_method}. One row per query ASV, sorted by ID; missing values are NA
+followed by \code{bitscore}, \code{sseqid}, \code{staxid} and all assignment
+diagnostics documented in \code{\link[=lcaPident]{lcaPident()}}. One row per query ASV, sorted by ID;
+missing values are NA
 (written as \code{NA}), with no row-name column. Alignment statistics are numeric.
 phyloseq tax_table may coerce them to character alongside rank names.
 
-assignment_method is megablast/blastn for a selected compatible assignment,
-or consensus for conflict truncation. support_method identifies the one method
-providing representative statistics; it is NA when no statistics are available.
+assignment_method is \code{megablast} or \code{blastn}, identifying the search supplying
+the representative alignment statistics and identifiers; it is NA when the
+source is unavailable. It never contains consensus. With pooled hits, this
+source label does not attribute all taxonomic evidence to one search.
+\code{assignment_rule} records agreement, LCA conflict, best-hit selection or a tie.
+There is no support_method column.
 ASVs without qualifying hits have missing taxonomy/statistics/provenance.
 
 \code{blastn_taxo_assignment_provenance.rds} records parameters, versions, database
 identity, query/hit counts, stage records, unresolved TaxID counts and assignment
-summaries. \code{output_options$addExtra} records whether extra kingdom assignment
+summaries. \code{parameters$assignment_mode} records the assignment mode. Diagnostics
+are retained in processed files and the final CSV, including resumed results.
+The final conservative_taxonomy is the conservative assignment on the same
+evidence before addExtra: pooled for both, and per-query selected-search evidence
+for fallback. \code{search_strategy} records the search method, fallback trigger,
+selected fallback query IDs and searched-query counts. Representative statistics
+come from one selected hit, recorded by assignment_method. Identical
+representative hits present in both searches prefer megablast. Diagnostic
+best_* fields can refer to a different hit/search, as rank qualification is separate from
+representative ranking. \code{output_options$addExtra} records whether extra kingdom assignment
 was enabled. A legacy final-only adoption records its unverified provenance in
-the consensus checkpoint. Existing callers selecting rank columns by name
+the consensus checkpoint. Legacy final-only tables recover the representative
+source from the former support_method column when available; unsupported method
+labels become NA. Old qualifying_hits and lca diagnostic labels migrate to
+retained_hits and lca_agreement. Schema changes rebuild processed/final stages
+from compatible cached raw hits without repeating their BLAST searches.
+Existing callers selecting rank columns by name
 remain compatible; callers assuming exactly nine columns must account for the
-five appended columns. The previous implementation documented a returned table
+appended statistics and diagnostics columns. The previous implementation documented a returned table
 but actually returned NULL; the function now returns its documented data.frame.
 }
 \description{
-Run local megablast, blastn or both, apply \code{\link[=lcaPident]{lcaPident()}}, and combine compatible
-assignments. Each search, each taxonomy table and the final consensus has an
-independent, validated checkpoint. A failed downstream stage does not repeat
-a completed BLAST search. Existing taxonomic thresholds and search-option
-defaults are retained.
+Run local megablast, blastn, a megablast-first fallback, or both searches,
+then apply \code{\link[=lcaPident]{lcaPident()}}. Each search, each taxonomy table and the final
+consensus has an independent, validated checkpoint. A failed downstream stage does not repeat
+a completed BLAST search. Existing rank identity thresholds are retained.
+Searches now request up to 20 references per query by default.
 }
 \section{Checkpoints and interruption}{
 
@@ -144,6 +186,14 @@ these legacy suffixes, raw BLAST files remain headerless 12-column TSV.
 Processed tables are \code{megablast_output_processed.csv} and/or
 \code{blastn_output_processed.csv}, written as genuine CSV. The final genuine CSV
 is \code{blastn_taxo_assignment.csv} (corrected spelling).
+
+For fallback, \code{.biohelper/fallback_queries.fasta} preserves the selected input
+records, including full headers and multiline sequences. The selected query
+contents and distinct search scope enter the blastn checkpoint signature.
+Changing assignment thresholds or mode does not change fallback routing.
+An empty fallback scope produces a validated empty output/checkpoint without
+invoking blastn. Switching fallback/both invalidates the blastn search scope;
+the full-query megablast search remains reusable.
 
 Stage records are small RDS files under \code{.biohelper/stages}. They contain
 completion status, input/output hashes, relevant parameters, software and
@@ -155,6 +205,11 @@ are preserved by renaming. Search stdout/stderr is retained in per-method logs.
 Rerun the same call after interruption. Changing LCA parameters invalidates
 processed tables and consensus, not BLAST. Changing one method's search
 options invalidates that search and its downstream results independently.
+Changing assignment_mode recalculates taxonomy and consensus, reusing raw
+searches. The new default hit limit changes the search signature; existing
+searches with the old options are rerun unless those options are explicitly
+supplied. A limit of 20 references still does not guarantee all competing
+taxa are retrieved. Custom BLAST option strings are honoured.
 Changing \code{addExtra} recalculates only the final table, reusing completed
 searches and LCA assignments. The added groups appear in the returned table
 and final CSV; method-specific processed files retain their direct LCA
@@ -187,8 +242,11 @@ outputs with valid checkpoints are reusable. Legacy processed files without
 the new representative-hit columns are reprocessed from reusable raw BLAST.
 
 The old filename \code{blastn_taxo_assingment.csv} is detected and preserved. When
-only a structurally valid final table exists, it can be migrated without
-rerunning BLAST. Unknown statistics/provenance remain NA and adoption is marked
+only a structurally valid final table exists, explicit non-fallback conservative
+calls can migrate it without
+rerunning BLAST. Fallback routing and sensitive mode require raw hit evidence
+and never infer it
+from an adopted final table. Unknown statistics/diagnostics remain NA; adoption is marked
 unverified; old parameters cannot be inferred. When intermediates exist, they
 are used to reconstruct the new statistics and the corrected final filename.
 }
@@ -214,28 +272,27 @@ omits taxizedb's large hierarchy table and is consumed by biohelper's own reader
 
 \section{Consensus and representative statistics}{
 
-Compatible assignments retain the result with the most populated taxonomy
-ranks. If both methods disagree, retain the selected higher-level taxonomy
-and clear the first conflicting rank and all finer ranks. ASVs present in one
-method are retained. Conflicting duplicate ASVs within one method are rejected.
+In fallback, each query uses only its megablast hits or its blastn fallback
+hits. With both, raw hits are combined before applying either assignment mode.
+Conservative checks pooled ranks broad to narrow and clears the first conflict
+and finer ranks. Sensitive uses the same original pooled LCA as its broader-rank
+guard. This replaces the historical both-method merge of separate summaries,
+which could hide conflicts already truncated within one method. Method-specific
+processed files are still retained; final diagnostics describe pooled evidence.
 
 A representative hit is ordered by lowest E-value, highest bitscore, highest
-identity, highest qcovs, then subject ID. Complete ties have a canonical row
-tie-breaker. Between otherwise tied methods megablast is preferred. For equally
-resolved compatible/identical classifications, this representative ranking
-chooses the method; assignment_method records that method, not consensus.
-Consensus is reserved for taxonomy actually truncated because of disagreement.
-
-More resolved compatible assignments retain their own method's statistics.
-For disagreement, statistics come from the better representative method. Identity,
-coverage and E-value always come from one hit. These are alignment measurements,
-not LCA confidence, and need not individually justify the whole consensus.
+identity, highest qcovs, then subject ID, with deterministic remaining ties.
+Between identical representative hits, megablast is preferred. These criteria
+select alignment statistics; coverage cannot resolve taxonomic ties in sensitive
+mode. Identity, coverage, E-value, bitscore, subject and TaxIDs always come from
+one hit. These are alignment measurements, not LCA confidence, and can differ
+from the best qualifying candidate at the assessed taxonomic rank.
 }
 
 \examples{
 \dontrun{
 arguments <- list(
-  blastapp_path = "/tools/blastn", method = "both", queries = "ASVs.fasta",
+  blastapp_path = "/tools/blastn", method = "fallback", queries = "ASVs.fasta",
   db = "/databases/nt", output_path = "blast_results", nthreads = 4,
   taxonomy_db = "accessionTaxa.sql", addExtra = TRUE
 )
