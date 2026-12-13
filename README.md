@@ -2,9 +2,10 @@
 
 Helper functions for various bioinformatics, data visualisation and analysis operations, including taxonomic normalisation, ASV decontamination, barplot of taxonomic composition, etc.
 
-Version `0.26.0` adds conservative and sensitive BLAST assignment modes,
+Version `0.26.1` includes conservative and sensitive BLAST assignment modes,
 megablast-to-blastn fallback searches, pooled search-file inputs and assignment
-diagnostics. Conservative assignment remains the default. Install it from `main`:
+diagnostics. Both entry points use `blastn_taxo_assignment.csv` as the default
+final filename. Conservative assignment remains the default. Install it from `main`:
 
 ```r
 if (!requireNamespace("remotes", quietly = TRUE)) install.packages("remotes")
@@ -342,14 +343,16 @@ Existing raw search results can be processed directly without rerunning BLAST:
 pooled <- lcaPident(
   megablast_file = "megablast_output.csv",
   blastn_file = "blastn_output.csv",
-  output_file = "both_sensitive.csv",
   assignment_mode = "sensitive",
   pident = "before",
   taxonomy_db = "accessionTaxa.sql"
 )
 ```
 
-This pools the raw hits before assignment and writes one compact 33-column table with
+This pools the raw hits before assignment and writes `blastn_taxo_assignment.csv`
+in the working directory. The default filename stays the same for every search
+combination and assignment mode, matching `blastn_taxo_assignment()`. An explicit
+`output_file` can still select a custom path. The compact 33-column table has
 separate taxonomy ranks, representative `assignment_method` and diagnostics,
 matching the workflow wrapper's layout before extra kingdom filling. Either
 named search file can also be used alone. Existing single `blast_file` calls

@@ -92,7 +92,8 @@
 #' these legacy suffixes, raw BLAST files remain headerless 12-column TSV.
 #' Processed tables are `megablast_output_processed.csv` and/or
 #' `blastn_output_processed.csv`, written as genuine CSV. The final genuine CSV
-#' is `blastn_taxo_assignment.csv` (corrected spelling).
+#' is always `blastn_taxo_assignment.csv` (corrected spelling), independent of
+#' method and assignment_mode.
 #'
 #' For fallback, `.biohelper/fallback_queries.fasta` preserves the selected input
 #' records, including full headers and multiline sequences. The selected query

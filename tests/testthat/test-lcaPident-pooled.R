@@ -112,3 +112,37 @@ test_that("invalid search inputs fail before taxonomy access and preserve files"
   expect_error(lcaPident(megablast_file = file, blastn_file = malformed, output_file = output))
   expect_identical(tools::md5sum(c(file, output)), hash)
 })
+
+
+test_that("standalone output filename is stable across input types and assignment modes", {
+  database <- workflow_database()
+  mega <- workflow_write_hits(workflow_hits(subject="mega"))
+  blast <- workflow_write_hits(workflow_hits(subject="blast", bitscore=190))
+  inputs <- list(legacy=list(blast_file=mega), megablast=list(megablast_file=mega),
+    blastn=list(blastn_file=blast), both=list(megablast_file=mega, blastn_file=blast))
+  run_in <- function(directory, arguments) {
+    previous <- setwd(directory)
+    on.exit(setwd(previous))
+    do.call(lcaPident, arguments)
+  }
+  for (input in inputs) {
+    for (mode in c("conservative", "sensitive")) {
+      directory <- tempfile()
+      dir.create(directory)
+      result <- run_in(directory, c(input, list(taxonomy_db=database,
+        assignment_mode=mode, pident="before")))
+      expect_identical(list.files(directory), "blastn_taxo_assignment.csv")
+      expect_equal(nrow(result), 1L)
+      saved <- readr::read_csv(file.path(directory, "blastn_taxo_assignment.csv"),
+        show_col_types=FALSE)
+      column <- if ("species" %in% names(saved)) "species" else "taxonomy"
+      expect_equal(saved[[column]], result[[column]])
+    }
+  }
+  directory <- tempfile()
+  dir.create(directory)
+  custom <- file.path(directory, "custom.csv")
+  run_in(directory, list(megablast_file=mega, blastn_file=blast,
+    output_file=custom, taxonomy_db=database, assignment_mode="sensitive", pident="before"))
+  expect_identical(list.files(directory), "custom.csv")
+})

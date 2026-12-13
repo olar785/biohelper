@@ -183,7 +183,8 @@ Search outputs are \code{megablast_output.csv} and/or \code{blastn_output.csv}: 
 these legacy suffixes, raw BLAST files remain headerless 12-column TSV.
 Processed tables are \code{megablast_output_processed.csv} and/or
 \code{blastn_output_processed.csv}, written as genuine CSV. The final genuine CSV
-is \code{blastn_taxo_assignment.csv} (corrected spelling).
+is always \code{blastn_taxo_assignment.csv} (corrected spelling), independent of
+method and assignment_mode.
 
 For fallback, \code{.biohelper/fallback_queries.fasta} preserves the selected input
 records, including full headers and multiline sequences. The selected query

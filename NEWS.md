@@ -1,3 +1,11 @@
+# biohelper 0.26.1
+
+- `lcaPident()` now defaults to `blastn_taxo_assignment.csv` for every input
+  combination and assignment mode, matching the wrapper. Explicit custom
+  output paths are preserved. Examples use the stable default filename.
+- Clarified that `blastn_taxo_assignment()` keeps its fixed final filename
+  across all search methods and assignment modes.
+
 # biohelper 0.26.0
 
 ## BLAST assignment modes and diagnostics

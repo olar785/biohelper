@@ -6,7 +6,7 @@
 \usage{
 lcaPident(
   blast_file = NULL,
-  output_file,
+  output_file = "blastn_taxo_assignment.csv",
   ftbl_file = NULL,
   minSim = 97,
   minCov = 80,
@@ -32,8 +32,11 @@ qseqid, qlen, pident, sseqid, sgi, evalue, bitscore, staxids, sscinames,
 sblastnames, qcovs, qcovhsp. Empty successful BLAST output is accepted.
 Use this legacy input OR the named search-file arguments below.}
 
-\item{output_file}{Genuine CSV output path. Existing output is preserved
-in an archive before a validated replacement is published.}
+\item{output_file}{Genuine CSV output path. Defaults to
+\code{blastn_taxo_assignment.csv} in the working directory for every input type
+and assignment mode. Supply a different path only for a custom filename.
+Existing output is preserved in an archive before a validated replacement
+is published.}
 
 \item{ftbl_file}{Retained for compatibility; currently unused. No feature
 table join is performed. The workflow wrapper retains every FASTA query.}
@@ -143,6 +146,10 @@ function; the workflow wrapper adds them from its query FASTA.
 }
 \section{Search-file inputs and output}{
 
+The default filename is always \code{blastn_taxo_assignment.csv}, matching
+\code{\link[=blastn_taxo_assignment]{blastn_taxo_assignment()}}. Input search files and assignment mode do not
+change this name. An explicitly supplied output_file is respected.
+
 Existing blast_file calls retain the legacy packed-taxonomy output. Using
 megablast_file and/or blastn_file writes ONE 33-column CSV with separate
 domain-to-species columns, eligible alignment statistics, assignment_method
@@ -241,7 +248,7 @@ outputs retain their compatibility aliases and full diagnostics.
 \examples{
 \dontrun{
 result <- lcaPident(
-  blast_file = "blastn_output.csv", output_file = "blastn_output_processed.csv",
+  blast_file = "blastn_output.csv",
   taxonomy_db = "accessionTaxa.sql", pident = "before"
 )
 attr(result, "provenance")
@@ -249,7 +256,6 @@ attr(result, "provenance")
 pooled <- lcaPident(
   megablast_file = "megablast_output.csv",
   blastn_file = "blastn_output.csv",
-  output_file = "both_sensitive.csv",
   assignment_mode = "sensitive", pident = "before",
   taxonomy_db = "accessionTaxa.sql"
 )
