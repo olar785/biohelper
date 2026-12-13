@@ -57,8 +57,7 @@ test_that("BLAST addExtra fills the final CSV and table for every search method"
     expect_identical(extra$kingdom, c("Metazoa", "Archaeplastida (excl. Viridiplantae)",
       "Fungi", "Viridiplantae", NA_character_, "Protozoa"))
     expect_identical(extra[, names(extra) != "kingdom"], direct[, names(direct) != "kingdom"])
-    saved <- as.data.frame(readr::read_csv(file.path(setup$output_path, "blastn_taxo_assignment.csv"),
-      show_col_types = FALSE))
+    saved <- biohelper:::.biohelper_read_assignment_csv(file.path(setup$output_path, "blastn_taxo_assignment.csv"))
     expect_equal(saved, extra)
     provenance <- readRDS(file.path(setup$output_path, "blastn_taxo_assignment_provenance.rds"))
     expect_true(provenance$output_options$addExtra)
@@ -126,7 +125,7 @@ test_that("extra groups use retained consensus names, not rejected or conflictin
   result <- do.call(blastn_taxo_assignment, setup)
   expect_true(is.na(result$kingdom[result$asv == "proto"]))
   expect_true(is.na(result$phylum[result$asv == "proto"]))
-  expect_identical(result$assignment_method[result$asv == "proto"], "consensus")
+  expect_identical(result$assignment_method[result$asv == "proto"], "megablast")
 })
 
 test_that("legacy final-only results support reversible addExtra without BLAST", {
