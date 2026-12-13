@@ -156,10 +156,15 @@ ASVs without qualifying hits have missing taxonomy/statistics/provenance.
 identity, query/hit counts, stage records, unresolved TaxID counts and assignment
 summaries. \code{parameters$assignment_mode} records the assignment mode. Diagnostics
 are retained in processed files and the final CSV, including resumed results.
-The compact rank table has 31 columns. It omits duplicate best_* alignment
-statistics, assignment_mode and conservative_taxonomy. The mode is recorded
-in the provenance parameters. The consensus stage's analysis records the
-conservative baseline before extra kingdom filling. best_taxon, alternative_*
+The compact rank table has 33 columns. conservative_taxonomy and the adjacent
+logical differs_from_conservative retain the conservative comparison on the
+same evidence. The baseline uses eight semicolon-separated ranks: domain,
+kingdom, phylum, class, order, family, genus, species, without a superkingdom
+slot. TRUE means assigned ranks differ before extra kingdom filling;
+FALSE means identical, including both unassigned and conservative-mode rows.
+Added kingdom labels do not create a difference. An unavailable comparison
+in an unverified legacy result remains NA. Duplicate best_* alignment fields
+and assignment_mode are omitted. Mode and baseline also remain in provenance. best_taxon, alternative_*
 and gaps refer to assessed_rank; a candidate displayed for tied or
 metric_conflict is not an assigned winner. Gaps are reported-candidate minus
 alternative, not confidence estimates. Legacy final-only migrations retain

@@ -2,6 +2,7 @@
 # the first conflict, or the deepest named qualifying rank if there is no conflict.
 .biohelper_assignment_diagnostic_types <- function() {
   c(assignment_mode = "character", conservative_taxonomy = "character",
+    differs_from_conservative = "logical",
     assessed_rank = "character", assignment_rule = "character",
     best_taxon = "character", best_sseqid = "character", best_staxid = "character",
     best_pident = "double", best_qcovhsp = "double", best_qcovs = "double", best_bitscore = "double",
@@ -14,7 +15,7 @@
 
 .biohelper_compact_assignment_diagnostic_types <- function() {
   fields <- .biohelper_assignment_diagnostic_types()
-  fields[!names(fields) %in% c("assignment_mode", "conservative_taxonomy",
+  fields[!names(fields) %in% c("assignment_mode",
     "best_sseqid", "best_staxid", "best_pident", "best_qcovhsp", "best_qcovs", "best_bitscore")]
 }
 
@@ -43,7 +44,7 @@
 
 .biohelper_empty_assignment_diagnostics <- function(n) {
   as.data.frame(lapply(.biohelper_assignment_diagnostic_types(), function(type) {
-    if (type == "double") rep(NA_real_, n) else rep(NA_character_, n)
+    if (type == "double") rep(NA_real_, n) else if (type == "logical") rep(NA, n) else rep(NA_character_, n)
   }), stringsAsFactors = FALSE)
 }
 
@@ -100,7 +101,8 @@
   assignment <- if (mode == "sensitive") original else conservative
   diagnostic <- .biohelper_empty_assignment_diagnostics(1L)
   diagnostic$assignment_mode <- mode
-  diagnostic$conservative_taxonomy <- .biohelper_taxonomy_string(conservative)
+  diagnostic$conservative_taxonomy <- .biohelper_taxonomy_string(
+    conservative[tolower(.biohelper_taxonomy_output_ranks())])
   diagnostic$retained_hits <- nrow(group)
   diagnostic$candidate_taxa <- 0
   diagnostic$assignment_rule <- "unresolved"
@@ -196,6 +198,7 @@
       }
     }
   }
+  diagnostic$differs_from_conservative <- !identical(unname(assignment), unname(conservative))
   list(assignment = assignment, diagnostics = diagnostic, reported_hit = reported_hit)
 }
 

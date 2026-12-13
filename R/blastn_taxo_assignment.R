@@ -213,10 +213,15 @@
 #' identity, query/hit counts, stage records, unresolved TaxID counts and assignment
 #' summaries. `parameters$assignment_mode` records the assignment mode. Diagnostics
 #' are retained in processed files and the final CSV, including resumed results.
-#' The compact rank table has 31 columns. It omits duplicate best_* alignment
-#' statistics, assignment_mode and conservative_taxonomy. The mode is recorded
-#' in the provenance parameters. The consensus stage's analysis records the
-#' conservative baseline before extra kingdom filling. best_taxon, alternative_*
+#' The compact rank table has 33 columns. conservative_taxonomy and the adjacent
+#' logical differs_from_conservative retain the conservative comparison on the
+#' same evidence. The baseline uses eight semicolon-separated ranks: domain,
+#' kingdom, phylum, class, order, family, genus, species, without a superkingdom
+#' slot. TRUE means assigned ranks differ before extra kingdom filling;
+#' FALSE means identical, including both unassigned and conservative-mode rows.
+#' Added kingdom labels do not create a difference. An unavailable comparison
+#' in an unverified legacy result remains NA. Duplicate best_* alignment fields
+#' and assignment_mode are omitted. Mode and baseline also remain in provenance. best_taxon, alternative_*
 #' and gaps refer to assessed_rank; a candidate displayed for tied or
 #' metric_conflict is not an assigned winner. Gaps are reported-candidate minus
 #' alternative, not confidence estimates. Legacy final-only migrations retain
@@ -309,7 +314,7 @@ blastn_taxo_assignment <- function(
   for (search in methods) .biohelper_validate_assignment_options(options[[search]])
   query_fingerprint <- .biohelper_file_fingerprint(queries)
   reference <- .biohelper_blast_db_identity(db)
-  configuration <- list(output_schema = "blast_assignment_v8", method = method, queries = query_fingerprint, database = reference,
+  configuration <- list(output_schema = "blast_assignment_v9", method = method, queries = query_fingerprint, database = reference,
     options = options[methods], parameters = parameters, versions = versions, output_options = output_options,
     taxonomy = .biohelper_file_fingerprint(.biohelper_lca_db_path(taxonomy_db), content = FALSE))
   final_metadata_file <- file.path(checkpoints, "consensus.rds")
@@ -397,7 +402,7 @@ blastn_taxo_assignment <- function(
   database <- .biohelper_prepare_lca_db(update, taxonomy_db)
   tables <- list()
   for (search in methods) {
-    signature <- list(schema = "lca_assignment_v6", raw = stages[[paste0(search, "_search")]]$output,
+    signature <- list(schema = "lca_assignment_v7", raw = stages[[paste0(search, "_search")]]$output,
       parameters = parameters, taxonomy = database[c("identity", "provenance")], versions = versions,
       raw_provenance_verified = stages[[paste0(search, "_search")]]$provenance_verified,
       raw_generation = stages[[paste0(search, "_search")]]$generation,
@@ -423,7 +428,7 @@ blastn_taxo_assignment <- function(
     tables[[search]] <- stage$value
     stages[[paste0(search, "_taxonomy")]] <- stage$metadata
   }
-  signature <- list(schema = "blast_consensus_v8", method = method, output_options = output_options,
+  signature <- list(schema = "blast_consensus_v9", method = method, output_options = output_options,
     taxonomy = if (addExtra) database[c("identity", "schema")] else NULL, inputs = lapply(methods, function(x) stages[[paste0(x, "_taxonomy")]]$output),
     input_generations = lapply(methods, function(x) stages[[paste0(x, "_taxonomy")]]$generation),
     queries = query_fingerprint, version = versions$biohelper,
@@ -437,6 +442,7 @@ blastn_taxo_assignment <- function(
       out <- .biohelper_pad_assignments(.biohelper_format_blastn_taxo_assignment_output(merged), ids)
       missing <- is.na(out$assignment_rule)
       out$assignment_rule[missing] <- "no_hits"
+      out$differs_from_conservative[missing] <- FALSE
       out$retained_hits[missing] <- 0
       out$candidate_taxa[missing] <- 0
       if (addExtra) out <- .biohelper_blast_extra_kingdoms(out, database = database)

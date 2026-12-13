@@ -31,7 +31,7 @@ test_that("sensitive resolves a species conflict while conservative remains the 
   expect_true(is.na(workflow_taxonomy(default)$Species))
   expect_equal(workflow_taxonomy(sensitive)$Species, "Homo sapiens")
   expect_equal(workflow_taxonomy(sensitive)$Genus, "Homo")
-  expect_equal(sensitive$conservative_taxonomy, conservative$taxonomy)
+  expect_equal(sensitive$conservative_taxonomy, conservative$conservative_taxonomy)
   expect_equal(default$assignment_rule, "lca_conflict")
   expect_equal(sensitive$assignment_rule, "best_hit")
   expect_equal(sensitive$assessed_rank, "species")
@@ -147,7 +147,7 @@ test_that("sensitive requires before masking and enforces rank thresholds", {
   expect_true(is.na(workflow_taxonomy(result)$Species))
   expect_true(is.na(workflow_taxonomy(result)$Genus))
   conservative <- lcaPident(file, tempfile(), taxonomy_db = database, pident = "before")
-  expect_equal(result$conservative_taxonomy, conservative$taxonomy)
+  expect_equal(result$conservative_taxonomy, conservative$conservative_taxonomy)
   for (masking in c("after", "no")) {
     expect_error(lcaPident("absent", tempfile(), assignment_mode = "sensitive", pident = masking),
                  'Sensitive mode requires pident = "before"', fixed = TRUE)
@@ -453,7 +453,7 @@ test_that("a tie in either complete ranking vetoes sensitive assignment", {
   result <- mode_assign(hits, database = database)
   expect_equal(result$assignment_rule, "tied")
   expect_true(is.na(workflow_taxonomy(result)$Species))
-  expect_equal(result$conservative_taxonomy, mode_assign(hits, "conservative", database)$taxonomy)
+  expect_equal(result$conservative_taxonomy, mode_assign(hits, "conservative", database)$conservative_taxonomy)
   expect_identical(mode_assign(hits[3:1, ], database = database), result)
 })
 

@@ -65,8 +65,8 @@ test_that("compact rank tables retain one coherent record and keep baseline in p
   output <- tempfile()
   x <- lcaPident(megablast_file=a,blastn_file=b,output_file=output,taxonomy_db=database,
     pident="before",assignment_mode="sensitive")
-  expect_equal(ncol(x),31L)
-  expect_false(any(c("assignment_mode","conservative_taxonomy","best_pident","best_qcovhsp", "best_qcovs","best_bitscore","best_sseqid","best_staxid") %in% names(x)))
+  expect_equal(ncol(x),33L)
+  expect_false(any(c("assignment_mode","best_pident","best_qcovhsp", "best_qcovs","best_bitscore","best_sseqid","best_staxid") %in% names(x)))
   expect_true(all(c("best_taxon","qcovhsp","qcovs","alternative_qcovhsp","pident_gap") %in% names(x)))
   expect_equal(x$pident,99)
   expect_equal(x$bitscore,300)

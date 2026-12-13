@@ -22,7 +22,7 @@ test_that("direct search files match wrapper pooling in both assignment modes", 
     provenance <- attr(direct, "provenance")
     attr(direct, "provenance") <- NULL
     expect_identical(direct, expected)
-    expect_equal(ncol(direct), 31L)
+    expect_equal(ncol(direct), 33L)
     expect_identical(direct$asv, c("blast_only", "filtered", "mega_only", "shared"))
     expect_identical(direct$assignment_method, c("blastn", NA_character_, "megablast", "megablast"))
     expect_equal(direct$retained_hits, c(1, 0, 1, 2))
@@ -44,7 +44,7 @@ test_that("single named searches work and legacy calls retain their schema", {
   database <- workflow_database()
   file <- workflow_write_hits(workflow_hits())
   legacy <- lcaPident(file, tempfile(), taxonomy_db = database)
-  expect_equal(ncol(legacy), 33L)
+  expect_equal(ncol(legacy), 34L)
   expect_true(all(c("ASVs", "taxonomy", "Percent_Identity") %in% names(legacy)))
   expect_false("assignment_method" %in% names(legacy))
   for (method in c("megablast", "blastn")) {
@@ -72,7 +72,7 @@ test_that("empty searches and filtered queries retain the complete typed rank ou
   expect_equal(result$retained_hits, c(1, 0))
   empty <- lcaPident(megablast_file = empty_a, blastn_file = empty_b, output_file = tempfile(), taxonomy_db = database)
   expect_equal(nrow(empty), 0L)
-  expect_equal(ncol(empty), 31L)
+  expect_equal(ncol(empty), 33L)
   expect_type(empty$assignment_method, "character")
   expect_type(empty$pident, "double")
   for (field in names(biohelper:::.biohelper_compact_assignment_diagnostic_types())) {

@@ -232,6 +232,13 @@
     }
     x[[field]] <- value
   }
+  for (field in intersect(names(diagnostic_types)[diagnostic_types == "logical"], names(x))) {
+    value <- x[[field]]
+    if (any(!is.na(value) & !value %in% c("TRUE", "FALSE", "T", "F"))) {
+      stop("Invalid logical assignment diagnostic in ", field, call. = FALSE)
+    }
+    x[[field]] <- as.logical(value)
+  }
   if (!processed && any(!is.na(x$assignment_method) & !x$assignment_method %in% c("megablast", "blastn"))) {
     stop("assignment_method must be megablast, blastn or NA.", call. = FALSE)
   }

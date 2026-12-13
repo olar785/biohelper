@@ -106,7 +106,7 @@ Attribute \code{provenance} records database identity/provenance, thresholds, ra
 raw/retained hit counts, feature count and resolved/unresolved unique TaxID
 counts. Named search-file calls additionally record input fingerprints,
 whether pooling was used and output_format="ranks". Their returned table has
-the wrapper's 31-column layout described above, instead of the legacy columns. This function always returns the table, including
+the wrapper's 33-column layout described above, instead of the legacy columns. This function always returns the table, including
 when taxonly=FALSE, preserving the historical return type.
 }
 \description{
@@ -144,7 +144,7 @@ function; the workflow wrapper adds them from its query FASTA.
 \section{Search-file inputs and output}{
 
 Existing blast_file calls retain the legacy packed-taxonomy output. Using
-megablast_file and/or blastn_file writes ONE 31-column CSV with separate
+megablast_file and/or blastn_file writes ONE 33-column CSV with separate
 domain-to-species columns, eligible alignment statistics, assignment_method
 and all assignment diagnostics, matching the workflow wrapper's layout.
 assignment_method is the representative alignment's source, megablast or
@@ -222,11 +222,20 @@ candidate_taxa counts distinct eligible taxa at assessed_rank after identity
 masking. One merged reference can supply several taxa. Alignment measurements
 and score gaps are not confidence probabilities.
 
-Rank-table outputs omit duplicate best_* alignment fields, the constant
-assignment_mode column and packed conservative_taxonomy. The mode is recorded
-in provenance$parameters$assignment_mode and the same-evidence conservative
-baseline in provenance$conservative_taxonomy. Legacy packed outputs retain
-their compatibility aliases and full diagnostics.
+conservative_taxonomy stores the conservative eight-rank lineage (domain,
+kingdom, phylum, class, order, family, genus, species) on the SAME eligible
+evidence, before extra kingdom filling. It omits the legacy superkingdom slot.
+The immediately adjacent logical differs_from_conservative is TRUE when the
+assigned ranks differ from
+that baseline and FALSE when identical, including when both are unassigned.
+The comparison is made before extra kingdom filling, so added kingdom labels
+do not create a difference. Conservative-mode results are FALSE. Legacy
+outputs with no recoverable comparison may have NA, not an inferred FALSE.
+
+Rank-table outputs omit duplicate best_* alignment fields and the constant
+assignment_mode column. The mode is recorded in provenance parameters, and
+the conservative baseline is also available in provenance. Legacy packed
+outputs retain their compatibility aliases and full diagnostics.
 }
 
 \examples{

@@ -260,7 +260,7 @@ remain supported. Changing mode reuses valid raw searches and recalculates taxon
 Fallback routing and sensitive assignments cannot be reconstructed from a legacy
 final table without raw hit evidence.
 
-The compact final table has **31 columns**. The main `pident`, `qcovhsp`,
+The compact final table has **33 columns**. The main `pident`, `qcovhsp`,
 `qcovs`, `evalue`, `bitscore`, `sseqid`, `staxid` and `assignment_method` describe
 one eligible alignment at `assessed_rank`, consistent with the assigned lineage.
 Conservative mode uses the **lowest E-value among eligible supporting
@@ -282,10 +282,18 @@ identity-first winner. Displayed candidates in ties/metric conflicts are not
 assigned winners. The gaps compare the reported alignment with its alternative
 and can be negative; they are not confidence probabilities.
 
-The repeated `best_*` alignment statistics, per-row `assignment_mode` and packed
-`conservative_taxonomy` are omitted from compact rank tables. Mode and baseline
-are recorded in provenance. Standalone packed output retains compatibility
-aliases and full diagnostics. Full field definitions are in `?lcaPident`.
+`conservative_taxonomy` contains the conservative lineage on the same eligible
+hits, with eight semicolon-separated ranks: domain, kingdom, phylum, class,
+order, family, genus and species. It omits the legacy superkingdom slot.
+Immediately beside it, logical `differs_from_conservative` is `TRUE` when
+the assigned ranks differ and `FALSE` when identical, including both unassigned.
+The comparison is made before extra kingdom filling; conservative mode is
+`FALSE`. An unavailable legacy comparison remains `NA`.
+
+Repeated `best_*` alignment statistics and per-row `assignment_mode` are omitted
+from compact rank tables. Mode and baseline also remain in provenance.
+Standalone packed output retains compatibility aliases and full diagnostics.
+Full field definitions are in `?lcaPident`.
 
 Older processed tables are rebuilt from reusable raw hits after these schema
 changes. Legacy final-only conversion uses the former `support_method` to recover
@@ -340,7 +348,7 @@ pooled <- lcaPident(
 )
 ```
 
-This pools the raw hits before assignment and writes one compact 31-column table with
+This pools the raw hits before assignment and writes one compact 33-column table with
 separate taxonomy ranks, representative `assignment_method` and diagnostics,
 matching the workflow wrapper's layout before extra kingdom filling. Either
 named search file can also be used alone. Existing single `blast_file` calls

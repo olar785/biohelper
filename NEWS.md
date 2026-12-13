@@ -2,20 +2,25 @@
 
 ## BLAST assignment modes and diagnostics
 
+- `conservative_taxonomy` now uses eight ranks (domain through species), omitting
+  the redundant legacy superkingdom slot. Assignments and comparison flags are
+  unchanged; the legacy packed `taxonomy` column retains its nine-slot format.
+
 - Coverage filtering now uses individual-alignment `qcovhsp`, not combined
   reference `qcovs`. Main alignment statistics are selected from rank-eligible
   candidates consistent with the assigned lineage. Conservative reporting uses
   lowest E-value; sensitive reporting uses its eligible bit-score-first
   candidate. Source labels are recovered from raw alignments after pooling.
 - Compact rank tables include both coverage measures and omit duplicate best_*
-  alignment fields, per-row assignment_mode and packed conservative_taxonomy.
-  Mode and conservative comparison remain in provenance. Legacy packed output
+  alignment fields and per-row assignment_mode. conservative_taxonomy is kept
+  with an adjacent logical differs_from_conservative flag comparing assigned
+  ranks before extra kingdom filling. Mode and comparison also remain in provenance. Legacy packed output
   retains compatibility fields. Taxonomy/consensus checkpoints rebuild while
   reusable raw searches remain unchanged.
 
 - `lcaPident()` now accepts `megablast_file` and/or `blastn_file` directly.
   Two supplied searches are pooled before filtering and assignment, producing
-  one compact 31-column CSV with separate ranks, search source and diagnostics, as in
+  one compact 33-column CSV with separate ranks, search source and diagnostics, as in
   the workflow wrapper. Existing `blast_file` calls keep their legacy layout.
   Input fingerprints and pooling are recorded in provenance. No searches or
   extra kingdom filling are performed.

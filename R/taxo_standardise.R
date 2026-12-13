@@ -186,7 +186,7 @@
         value <- as.character(value)
         value[!is.na(value) & value == "lca"] <- "lca_agreement"
       }
-      out[[field]] <- if (diagnostic_types[[field]] == "double") suppressWarnings(as.numeric(value)) else as.character(value)
+      out[[field]] <- if (diagnostic_types[[field]] == "double") suppressWarnings(as.numeric(value)) else if (diagnostic_types[[field]] == "logical") as.logical(value) else as.character(value)
     }
   }
 
