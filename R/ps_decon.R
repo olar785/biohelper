@@ -171,15 +171,27 @@ ps_decon = function (ps_temp, method = "complete_asv_removal", group = NA, runs 
   }
   else if (method == "max_v") {
     ps_blank = ps_temp %>% subset_samples(amplicon_type != "sample")
-    Extraction_neg_max_vec <- apply(ps_blank %>% pstoveg_otu() %>%t() %>% as.data.frame(), 1, max) %>% as.vector()
-    names(Extraction_neg_max_vec) = taxa_names(ps_blank)
-    Extractiondf = ps_temp %>% pstoveg_otu() %>% as.data.frame() %>% dplyr::select(ASVs_in_Blanks)
-    Extractiondf = sweep(Extractiondf, MARGIN = 2, Extraction_neg_max_vec, FUN = "-")
+    Extraction_neg_max_vec = apply(pstoveg_otu(ps_blank), 2, max)
+    new_df = pstoveg_otu(ps_temp)
+    if (!all(ASVs_in_Blanks %in% colnames(new_df))) {
+      stop("Cannot align control ASV IDs with the sample count table.")
+    }
+    Extractiondf = new_df[, ASVs_in_Blanks, drop = FALSE]
+    # sweep() uses positions, not names: match maxima to these exact columns.
+    max_indices = match(colnames(Extractiondf), names(Extraction_neg_max_vec))
+    if (anyNA(max_indices) || anyDuplicated(names(Extraction_neg_max_vec))) {
+      stop("Cannot uniquely match every corrected ASV ID to a control maximum.")
+    }
+    Extractiondf = sweep(Extractiondf, MARGIN = 2,
+                         Extraction_neg_max_vec[max_indices], FUN = "-")
     Extractiondf <- replace(Extractiondf, Extractiondf < 0, 0)
-    new_df = ps_temp %>% pstoveg_otu() %>% as.data.frame() %>% dplyr::select(!ASVs_in_Blanks)
-    new_df = cbind(new_df, Extractiondf)
+    # Replace counts in place to keep ASV order aligned with other components.
+    new_df[, colnames(Extractiondf)] = Extractiondf
     ps_trimmed = ps_temp
-    ps_trimmed@otu_table = otu_table(new_df, taxa_are_rows = FALSE)
+    taxa_are_rows = phyloseq::taxa_are_rows(ps_temp)
+    phyloseq::otu_table(ps_trimmed) = phyloseq::otu_table(
+      if (taxa_are_rows) t(new_df) else new_df, taxa_are_rows = taxa_are_rows
+    )
     ps_trimmed = ps_trimmed %>% subset_samples(amplicon_type == "sample") %>% phyloseq::filter_taxa(function(x) sum(x) > 0, TRUE)
   }
   else {

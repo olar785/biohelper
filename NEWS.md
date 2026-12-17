@@ -1,3 +1,17 @@
+# biohelper 0.26.2
+
+* Fixed `ps_decon(method = "max_v")` recycling the full control-maximum vector
+  over the smaller table of control-associated ASVs. Maxima now retain their ASV
+  names and are explicitly matched and checked against the columns being
+  corrected. Each ASV's maximum raw count across controls is subtracted from
+  that ASV in each sample, with negative results floored at zero; ASVs absent
+  from controls retain their counts.
+* The `max_v` correction preserves OTU-table orientation and ASV order so counts
+  remain aligned with metadata, taxonomy, reference sequences and tree tips.
+  Control selection, sample filtering, the public interface and other methods
+  are unchanged. Regression tests cover partial control overlap, multiple
+  controls, shuffled IDs, both orientations, zero flooring and attached data.
+
 # biohelper 0.26.1
 
 - `lcaPident()` now defaults to `blastn_taxo_assignment.csv` for every input
