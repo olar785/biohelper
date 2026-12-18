@@ -14,7 +14,8 @@ ps_decon(
   regression = 0,
   low.threshold = 40,
   up.threshold = 400,
-  min_reads = 10
+  min_reads = 10,
+  control_samples = NULL
 )
 }
 \arguments{
@@ -30,7 +31,13 @@ ps_decon(
 \item{runs, thresh, prop.thresh, regression, low.threshold, up.threshold}{Arguments passed to \code{\link[microDecon:decon]{microDecon::decon()}} when \code{method = "microDecon"}.}
 
 \item{min_reads}{Minimum sample read count retained before running
-\code{method = "microDecon"}.}
+\code{method = "microDecon"}. Libraries must have strictly more than this
+number of reads. Roles and group sizes are checked again after filtering.}
+
+\item{control_samples}{Optional character vector of control library IDs from
+\code{\link[phyloseq:sample_names]{phyloseq::sample_names()}}. Overrides \code{amplicon_type} role selection for all
+methods. IDs must be non-missing, unique and present in the object. At least
+one control and one biological library must remain after filtering.}
 }
 \description{
 This function offers 3 different options to remove putative sequence contamination
@@ -52,9 +59,23 @@ extraction kits (suggesting consistent contamination within a block), then use m
 separately for each block. If, however, there is substantial variability among blanks within
 blocks (suggesting contamination from poor laboratory techniques), microDecon will not be effective.
 
-The sample_data must have a column labeled sample_id and a column labeled amplicon_type, and the
-non blank samples must be labeled as 'sample' (case-insensitive). Alternatively, the user can provide a list of samples
-to use as controls.
+By default, \code{amplicon_type} identifies roles: after trimming whitespace and
+ignoring case, exactly \code{"sample"} means a biological library. Every other
+non-empty label is a control, including \code{"blank"}, \code{"negative control"},
+\code{"control sample"} and \code{"negative sample"}. Labels are never matched by a
+substring and their alphabetical order is irrelevant. Missing/empty labels
+are rejected. This convention does not distinguish negative from positive
+controls: exclude positive controls from the object before correction.
+Supply \code{control_samples} to select controls explicitly by
+\code{\link[phyloseq:sample_names]{phyloseq::sample_names()}} instead; all remaining libraries are biological
+samples and \code{amplicon_type} is then optional. Original role labels are retained.
+
+For microDecon, eligible control columns are explicitly placed first. Sample
+columns and \code{numb.ind} are constructed from the same ordered sample IDs.
+\code{group} partitions samples for microDecon's threshold step; it does not select
+separate contamination profiles. Run separate calls for separate contamination
+sources as recommended above. Missing sample group values are rejected;
+group values on control libraries are ignored.
 
 If you use the decon function for publication, please cite the authors of the microDecon R package (citation('microDecon')).
 

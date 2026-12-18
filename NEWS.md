@@ -1,3 +1,24 @@
+# biohelper 0.26.3
+
+* Fixed a results-changing control-order error in `ps_decon(method = "microDecon")`.
+  Controls are now selected by role/ID and explicitly placed before samples.
+  Labels such as `sequencing blank`, `control sample` and `unspiked sediment
+  control` can no longer cause biological samples to be supplied as blanks.
+* Default role matching uses exactly `sample`, ignoring case and surrounding
+  whitespace. Every other non-empty label remains a control for compatibility;
+  missing/empty roles now fail clearly. New `control_samples` explicitly selects
+  negative-control IDs for any method, independently of metadata wording.
+* Sample group sizes and matrix columns now derive from the same eligible,
+  ordered sample IDs. Missing sample groups and loss of all eligible controls
+  or samples fail clearly. Grouping does not fit separate contamination profiles.
+* Original metadata labels, taxonomy, reference sequences, tree and OTU-table
+  orientation are preserved. Internal column aliases prevent name collisions;
+  the original library and ASV IDs are restored and checked after microDecon.
+* Re-run microDecon analyses made with affected earlier code when any control
+  label sorted after `sample`; the earlier result could exclude samples and
+  remove their real sequences as contamination. Alphabetically earlier control
+  labels alone did not trigger that ordering error.
+
 # biohelper 0.26.2
 
 * Fixed `ps_decon(method = "max_v")` recycling the full control-maximum vector
